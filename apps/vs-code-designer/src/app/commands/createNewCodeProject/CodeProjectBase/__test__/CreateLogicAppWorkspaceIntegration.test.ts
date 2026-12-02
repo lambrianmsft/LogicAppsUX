@@ -6,7 +6,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import * as vscode from 'vscode';
 import * as path from 'path';
 import type { IActionContext } from '@microsoft/vscode-azext-utils';
-import { ProjectType, WorkflowType } from '@microsoft/vscode-extension-logic-apps';
+import { ProjectType, TargetFramework, WorkflowType } from '@microsoft/vscode-extension-logic-apps';
 import type { IWebviewProjectContext } from '@microsoft/vscode-extension-logic-apps';
 import { devContainerFolderName, devContainerFileName } from '../../../../../constants';
 
@@ -23,8 +23,7 @@ vi.mock('../../../../utils/binaries', () => ({
 import * as fse from 'fs-extra';
 import * as CreateLogicAppWorkspaceModule from '../CreateLogicAppWorkspace';
 
-const { createWorkspaceFiles, createLibFolder, createLogicAppAndWorkflow, createLogicAppWorkspace } =
-  CreateLogicAppWorkspaceModule;
+const { createWorkspaceFiles, createLibFolder, createLogicAppAndWorkflow, createLogicAppWorkspace } = CreateLogicAppWorkspaceModule;
 
 describe('createLogicAppWorkspace - Integration Tests', () => {
   let tempDir: string;
@@ -415,7 +414,11 @@ describe('createLogicAppWorkspace - Integration Tests', () => {
       expect(libExists).toBe(true);
     });
 
-    it('should create workspace with custom code project structure', async () => {
+    it.each([
+      [TargetFramework.Net10, 'net10.0'],
+      [TargetFramework.Net8, 'net8.0'],
+      [TargetFramework.NetFx, undefined],
+    ])('should create a custom code workspace with %s runtime settings', async (targetFramework, expectedVersion) => {
       const options: IWebviewProjectContext = {
         workspaceProjectPath: { fsPath: tempDir } as vscode.Uri,
         workspaceName: 'FullCustomCodeWorkspace',
@@ -424,7 +427,7 @@ describe('createLogicAppWorkspace - Integration Tests', () => {
         workflowName: 'FullCustomWorkflow',
         workflowType: 'Stateful',
         functionFolderName: 'MyFunctions',
-        targetFramework: 'net8',
+        targetFramework,
       } as any;
 
       await createLogicAppWorkspace(mockContext, options, false);
@@ -435,6 +438,16 @@ describe('createLogicAppWorkspace - Integration Tests', () => {
       expect(workspaceContent.folders).toHaveLength(2);
       expect(workspaceContent.folders[0].name).toBe(options.logicAppName);
       expect(workspaceContent.folders[1].name).toBe('MyFunctions');
+
+      const localSettingsPath = path.join(getLogicAppFolderPath(options.workspaceName, options.logicAppName), 'local.settings.json');
+      const localSettings = await fse.readJson(localSettingsPath);
+      expect(localSettings.IsEncrypted).toBe(false);
+      expect(localSettings.Values).toHaveProperty('AzureWebJobsStorage', 'UseDevelopmentStorage=true');
+      if (expectedVersion) {
+        expect(localSettings.Values).toHaveProperty('LOGIC_APPS_CUSTOMCODE_DOTNETVERSION', expectedVersion);
+      } else {
+        expect(localSettings.Values).not.toHaveProperty('LOGIC_APPS_CUSTOMCODE_DOTNETVERSION');
+      }
     });
 
     it('should verify all directories are created for complete workspace', async () => {
@@ -1125,4 +1138,3 @@ describe('createLogicAppWorkspace - Integration Tests', () => {
     });
   });
 });
-

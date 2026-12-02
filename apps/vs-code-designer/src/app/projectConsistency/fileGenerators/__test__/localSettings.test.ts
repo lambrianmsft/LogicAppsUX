@@ -1,5 +1,5 @@
 import { beforeEach, describe, it, expect, vi } from 'vitest';
-import { ProjectType, WorkerRuntime } from '@microsoft/vscode-extension-logic-apps';
+import { ProjectType, TargetFramework, WorkerRuntime } from '@microsoft/vscode-extension-logic-apps';
 import { generateLocalSettingsJson, generateDesignTimeLocalSettingsJson } from '../localSettings';
 import {
   ProjectDirectoryPathKey,
@@ -141,6 +141,34 @@ describe('generateLocalSettingsJson / generateDesignTimeLocalSettingsJson', () =
         },
       });
     });
+  });
+
+  describe('custom code target framework', () => {
+    it.each([
+      [TargetFramework.Net10, 'net10.0'],
+      [TargetFramework.Net8, 'net8.0'],
+    ])('sets the custom code runtime for %s', (targetFramework, expectedVersion) => {
+      const settings = generateLocalSettingsJson(projectPath, ProjectType.customCode, { targetFramework });
+
+      expect(settings.Values).toHaveProperty('LOGIC_APPS_CUSTOMCODE_DOTNETVERSION', expectedVersion);
+      expect(settings.Values).toHaveProperty(workerRuntimeKey, WorkerRuntime.Dotnet);
+      expect(settings.Values).toHaveProperty(azureWebJobsFeatureFlagsKey, multiLanguageWorkerSetting);
+    });
+
+    it.each([TargetFramework.NetFx, undefined])('omits the custom code runtime for %s', (targetFramework) => {
+      const settings = generateLocalSettingsJson(projectPath, ProjectType.customCode, { targetFramework });
+
+      expect(settings.Values).not.toHaveProperty('LOGIC_APPS_CUSTOMCODE_DOTNETVERSION');
+    });
+
+    it.each([ProjectType.logicApp, ProjectType.rulesEngine, ProjectType.codeful, undefined])(
+      'does not add the custom code runtime to %s projects',
+      (projectType) => {
+        const settings = generateLocalSettingsJson(projectPath, projectType, { targetFramework: TargetFramework.Net10 });
+
+        expect(settings.Values).not.toHaveProperty('LOGIC_APPS_CUSTOMCODE_DOTNETVERSION');
+      }
+    );
   });
 
   describe('expected design-time content by logic app type', () => {

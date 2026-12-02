@@ -8,6 +8,7 @@ import {
   azureWebJobsSecretStorageTypeKey,
   azureWebJobsStorageKey,
   azureStorageTypeSetting,
+  DotnetVersion,
   functionsInprocNet8Enabled,
   functionsInprocNet8EnabledTrue,
   localEmulatorConnectionString,
@@ -20,11 +21,12 @@ import {
   workerRuntimeKey,
 } from '../../../constants';
 import { isManagedIdentityAuthEnabled } from '../../utils/vsCodeConfig/settings';
-import { ProjectType, WorkerRuntime } from '@microsoft/vscode-extension-logic-apps';
+import { ProjectType, TargetFramework, WorkerRuntime } from '@microsoft/vscode-extension-logic-apps';
 import type { ILocalSettingsJson } from '@microsoft/vscode-extension-logic-apps';
 
 export interface LocalSettingsJsonOptions {
   hasJdbcDriverJars?: boolean;
+  targetFramework?: TargetFramework;
 }
 
 /**
@@ -32,7 +34,7 @@ export interface LocalSettingsJsonOptions {
  *
  * @param projectPath - The project path (used for ProjectDirectoryPath).
  * @param logicAppType - The project type (affects feature flags and codeful settings).
- * @param options - Optional project content signals that affect generated settings.
+ * @param options - Optional project content signals and custom-code target framework.
  */
 export function generateLocalSettingsJson(
   projectPath?: string,
@@ -52,9 +54,17 @@ export function generateLocalSettingsJson(
   if (isManagedIdentityAuthEnabled()) {
     values[workflowAuthenticationMethodKey] = workflowAuthenticationMethodMIValue;
   }
-  
+
   if ((logicAppType !== undefined && logicAppType !== ProjectType.logicApp) || options.hasJdbcDriverJars) {
     values[azureWebJobsFeatureFlagsKey] = multiLanguageWorkerSetting;
+  }
+
+  if (
+    logicAppType === ProjectType.customCode &&
+    (options.targetFramework === TargetFramework.Net8 || options.targetFramework === TargetFramework.Net10)
+  ) {
+    values.LOGIC_APPS_CUSTOMCODE_DOTNETVERSION =
+      options.targetFramework === TargetFramework.Net8 ? DotnetVersion.net8 : DotnetVersion.net10;
   }
 
   if (logicAppType === ProjectType.codeful) {

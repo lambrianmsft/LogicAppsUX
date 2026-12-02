@@ -165,7 +165,7 @@ export async function createLocalConfigurationFiles(
   webviewProjectContext: IWebviewProjectContext,
   logicAppFolderPath: string
 ): Promise<void> {
-  const { logicAppType } = webviewProjectContext;
+  const { logicAppType, targetFramework } = webviewProjectContext;
   const funcignore: string[] = [
     '__blobstorage__',
     '__queuestorage__',
@@ -176,7 +176,7 @@ export async function createLocalConfigurationFiles(
     '.debug',
     'workflow-designtime',
   ];
-  const localSettingsJson = generateLocalSettingsJson(logicAppFolderPath, logicAppType);
+  const localSettingsJson = generateLocalSettingsJson(logicAppFolderPath, logicAppType, { targetFramework });
 
   if (logicAppType !== ProjectType.logicApp) {
     funcignore.push('global.json');
