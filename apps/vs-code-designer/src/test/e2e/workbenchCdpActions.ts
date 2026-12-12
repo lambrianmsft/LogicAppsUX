@@ -52,6 +52,10 @@ export const workbenchVisibleScript = `
   const text = e => (e.innerText || e.textContent || e.getAttribute('aria-label') || e.getAttribute('title') || '')
     .replace(/\\s+/g,' ').replace(/…/g,'...').trim();
   const normalized = value => value.toLowerCase();
+  const menuLabel = value => {
+    const label = normalized(value);
+    return label.endsWith('...') ? label.slice(0, -3) : label;
+  };
   const point = e => { const r=e.getBoundingClientRect(); const p={x:r.left+r.width/2,y:r.top+r.height/2};
     const hit=document.elementFromPoint(p.x,p.y); return hit && (hit===e || e.contains(hit)) ? p : null; };
 `;
@@ -462,7 +466,7 @@ export function readContextMenuState(cdp: CdpEvaluator, label: string): Promise<
             enabled: !e.disabled && !e.closest('[aria-disabled="true"], .disabled'),
             point: point(e.closest('.action-item') || e) || point(e),
           }));
-        const matches=candidates.filter(entry => normalized(entry.text)===normalized(${JSON.stringify(label.replace(/…/g, '...'))}) && entry.enabled && entry.point);
+        const matches=candidates.filter(entry => menuLabel(entry.text)===menuLabel(${JSON.stringify(label.replace(/…/g, '...'))}) && entry.enabled && entry.point);
         const active=document.activeElement;
         return {
           menuCount: menus.length,
@@ -495,7 +499,7 @@ export function readContextSubmenuState(cdp: CdpEvaluator, submenuLabel: string,
         }));
       const exactPoint=label => {
         const matches=candidates.filter(entry =>
-          normalized(entry.text)===normalized(label.replace(/…/g,'...')) && entry.enabled && entry.point);
+          menuLabel(entry.text)===menuLabel(label.replace(/…/g,'...')) && entry.enabled && entry.point);
         return matches.length===1 ? matches[0].point : null;
       };
       return {

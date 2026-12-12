@@ -63,6 +63,7 @@ async function main(): Promise<void> {
   await testWrongSemanticContextRejects(captureCdpScreenshot);
   await testSemanticContextBindingIncludesControlMetadata(captureCdpScreenshot);
   await testDiscoverySemanticContextWaitsForReadyPhase(captureCdpScreenshot);
+  await testDesignerPanelSemanticContextWaitsForReadyPhase(captureCdpScreenshot);
   await testDiscoverySemanticContextWithoutVisibleControlRejects(captureCdpScreenshot);
   await testHiddenDiscoverySemanticContextRejects(captureCdpScreenshot);
   await testWrongFrameDiscoverySemanticContextRejects(captureCdpScreenshot);
@@ -1680,6 +1681,38 @@ async function testDiscoverySemanticContextWaitsForReadyPhase(
     semanticCdp.latchInstallContextIds,
     [7],
     'Visible same-frame discovery should keep the original context while readiness waits'
+  );
+}
+
+async function testDesignerPanelSemanticContextWaitsForReadyPhase(
+  captureCdpScreenshot: typeof import('./screenshot').captureCdpScreenshot
+): Promise<void> {
+  const ownerCdp = new FakeCaptureCdp([snapshot({ revision: 0 }), snapshot({ revision: 0 }), snapshot({ revision: 0 })]);
+  const semanticCdp = new FakeCaptureCdp(
+    [snapshot({ revision: 0, expectationKind: 'designerPanel' }), snapshot({ revision: 0, expectationKind: 'designerPanel' })],
+    {
+      targetUrl: 'vscode-webview://logic-apps-designer-panel-transition',
+      contexts: [{ id: 7, text: 'Get current weather panel transitioning', visible: true, frameId: 'semantic-frame' }],
+    }
+  );
+
+  await captureCdpScreenshot(ownerCdp, 'designer-panel-transition-same-frame', {
+    expectation: {
+      kind: 'designerPanel',
+      label: 'designer-panel-transition-same-frame',
+      actionTitle: 'Get current weather',
+      requiredText: ['Location'],
+      fields: [{ labels: ['Location'], value: '98058' }],
+    },
+    semanticCdp,
+    semanticContextId: 7,
+    timeoutMs: 1000,
+  });
+
+  assert.deepStrictEqual(
+    semanticCdp.latchInstallContextIds,
+    [7],
+    'Visible same-frame Designer panel context should remain bound while exact readiness validates title, label, and field value'
   );
 }
 

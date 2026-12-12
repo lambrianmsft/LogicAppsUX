@@ -1349,6 +1349,31 @@ async function testSettingsTabPaths(): Promise<void> {
     Date.now() + 20
   ) as any;
   await assert.rejects(() => ambiguous.waitForSettingsTabTarget('Compose_1', Date.now() + 20), /overflowTriggerCount.*2/);
+
+  let geometryReads = 0;
+  const stabilizing = new ProvenDesignerCdpActions(
+    {
+      evaluate: async () => {
+        geometryReads++;
+        return {
+          kind: 'direct',
+          point: { x: 120, y: 40 },
+          directSettingsCount: 1,
+          overflowTriggerCount: 0,
+          panelFound: true,
+          panelLayoutFound: true,
+        } as never;
+      },
+      send: async () => undefined,
+    },
+    1,
+    Date.now() + 1000
+  ) as any;
+  assert.deepStrictEqual(await stabilizing.waitForSettingsTabTarget('Compose_1', Date.now() + 1000), {
+    kind: 'direct',
+    point: { x: 120, y: 40 },
+  });
+  assert.strictEqual(geometryReads, 2, 'Settings input must wait for two identical current-layout hit geometries');
 }
 
 function testCurrentSettingsDomMapping(): void {
@@ -2263,6 +2288,8 @@ function testNodeAndPanelParity(): void {
   assert.match(panel, /nodePanels\.length !== 1/);
   assert.match(panel, /#msla-panel-header-close-nav\[data-automation-id="msla-panel-header-close-nav"\]\[aria-label="Close"\]/);
   assert.match(panel, /document\.elementFromPoint/);
+  assert.doesNotMatch(panel, /closeButton\.scrollIntoView/);
+  assert.match(panel, /Math\.min\(innerWidth, rect\.right\)/);
   assert.match(panel, /closeTarget\.panelId/);
   assert.match(panel, /this\.hasDetailsPanel\(closeTarget\.panelId\)/);
   assert.match(panel, /setTimeout\(resolve, 750\)/);

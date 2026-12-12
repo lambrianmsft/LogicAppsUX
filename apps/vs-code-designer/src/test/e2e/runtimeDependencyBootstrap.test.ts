@@ -4,6 +4,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import * as vscode from 'vscode';
 import { assertNoDialogAttempts, installDialogGuard } from './dialogGuard';
+import { resolveRuntimeDependencyBootstrapTimeout } from './runtimeDependencyBootstrapTimeout';
 import { bootstrapRequest, snapshotBootstrapBinary, writeBootstrapAttestation } from './workspaceMultiRootBootstrap';
 
 const logicAppsExtensionId = 'ms-azuretools.vscode-azurelogicapps';
@@ -13,7 +14,7 @@ const outputChannel = vscode.window.createOutputChannel('Logic Apps @vscode/test
 installDialogGuard();
 
 suite('Runtime Dependency Bootstrap', function () {
-  this.timeout(600000);
+  this.timeout(resolveRuntimeDependencyBootstrapTimeout());
 
   suiteTeardown(() => {
     outputChannel.dispose();

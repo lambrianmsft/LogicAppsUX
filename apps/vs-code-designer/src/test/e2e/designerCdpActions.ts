@@ -1442,10 +1442,13 @@ export class MsnDesignerCdpActions {
         }
 
         const closeButton = closeButtons[0];
-        closeButton.scrollIntoView({ block: 'center', inline: 'center' });
         const rect = closeButton.getBoundingClientRect();
-        const xs = [rect.left + rect.width / 2, rect.left + rect.width * 0.25, rect.left + rect.width * 0.75];
-        const ys = [rect.top + rect.height / 2, rect.top + rect.height * 0.25, rect.top + rect.height * 0.75];
+        const left = Math.max(0, rect.left);
+        const top = Math.max(0, rect.top);
+        const right = Math.min(innerWidth, rect.right);
+        const bottom = Math.min(innerHeight, rect.bottom);
+        const xs = [(left + right) / 2, left + (right - left) * 0.25, left + (right - left) * 0.75];
+        const ys = [(top + bottom) / 2, top + (bottom - top) * 0.25, top + (bottom - top) * 0.75];
         let point;
         let hit;
         for (const y of ys) {
@@ -2723,6 +2726,8 @@ export class ProvenDesignerCdpActions extends DesignerCdpActions {
     deadline: number
   ): Promise<{ kind: 'selected' } | { kind: 'direct' | 'overflow'; point: Point }> {
     let lastState: unknown;
+    let stableTargetSignature = '';
+    let stableTargetSamples = 0;
     while (Date.now() < deadline) {
       this.assertActive();
       const state = await this.evaluate<{
@@ -2820,7 +2825,19 @@ export class ProvenDesignerCdpActions extends DesignerCdpActions {
         return { kind: 'selected' };
       }
       if ((state.kind === 'direct' || state.kind === 'overflow') && state.point) {
-        return { kind: state.kind, point: state.point };
+        const signature = `${state.kind}:${Math.round(state.point.x)}:${Math.round(state.point.y)}`;
+        if (signature === stableTargetSignature) {
+          stableTargetSamples++;
+        } else {
+          stableTargetSignature = signature;
+          stableTargetSamples = 1;
+        }
+        if (stableTargetSamples >= 2) {
+          return { kind: state.kind, point: state.point };
+        }
+      } else {
+        stableTargetSignature = '';
+        stableTargetSamples = 0;
       }
       await new Promise((resolve) => setTimeout(resolve, 100));
     }
@@ -3437,11 +3454,8 @@ export class ProvenDesignerCdpActions extends DesignerCdpActions {
           .map((panel) => panel.id),
       };
     })()`);
-    assert.deepStrictEqual(
-      state.visiblePanelIds,
-      [`msla-node-details-panel-${nodeId}`],
-      `Expected one visible details panel owned by ${nodeId}`
-    );
+    assert.strictEqual(state.visiblePanelIds.length, 1, `Expected one visible details panel owned by ${nodeId}`);
+    assert.strictEqual(state.visiblePanelIds[0], `msla-node-details-panel-${nodeId}`, `Visible details panel was not owned by ${nodeId}`);
   }
 
   private async waitForPoint(expression: string, description: string, deadline: number = this.deadline): Promise<Point> {

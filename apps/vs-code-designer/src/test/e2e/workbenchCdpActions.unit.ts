@@ -432,7 +432,7 @@ test('production-shaped menu uses the label without keybindings, ancestor disabl
 });
 
 test('current Create Project submenu geometry uses the action-item owner when the child command anchor is not the hit target', async () => {
-  const fixture = workbenchDomFixture(contextSubmenuDom('Create Project (New)', 'Open wizard'));
+  const fixture = workbenchDomFixture(contextSubmenuDom('Create Project (New)', 'Open wizard...'));
   try {
     const command = fixture.document.querySelectorAll('.action-menu-item')[1];
     const rect = command.getBoundingClientRect();
@@ -448,9 +448,20 @@ test('current Create Project submenu geometry uses the action-item owner when th
       state.candidates.map(({ menuIndex, text, hitTestable }) => ({ menuIndex, text, hitTestable })),
       [
         { menuIndex: 0, text: 'Create Project (New)', hitTestable: true },
-        { menuIndex: 1, text: 'Open wizard', hitTestable: true },
+        { menuIndex: 1, text: 'Open wizard...', hitTestable: true },
       ]
     );
+  } finally {
+    fixture.dispose();
+  }
+});
+
+test('submenu label normalization accepts only an exact ellipsis suffix', async () => {
+  const fixture = workbenchDomFixture(contextSubmenuDom('Create Project (New)', 'Open wizard.'));
+  try {
+    const state = await readContextSubmenuState(fixture.cdp, 'Create Project (New)', 'Open wizard');
+    assert.ok(state.submenuPoint);
+    assert.equal(state.commandPoint, null, 'A distinct command ending in one period must not match an ellipsis command');
   } finally {
     fixture.dispose();
   }

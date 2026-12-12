@@ -2600,8 +2600,8 @@ export async function runHttpTimeoutComposeDomControls(control: Control): Promis
       'const localCdp = boundedCdp(this.cdp, deadline);',
       'new ProvenDesignerCdpActions(localCdp, this.contextId, deadline, this.assertActive)',
       'this.httpSettingsPanelObservation(localCdp)',
-      "await localActions.clickNodeBrowserRouted(['HTTP']);",
-      'await clickPoint(localCdp, observation.settingsPoint);',
+      "await localActions.clickNodeById('HTTP');",
+      "await localActions.openSettingsTab('HTTP');",
     ]) {
       assert.ok(source.includes(boundedOperation), `HTTP panel operation lost local CDP bound: ${boundedOperation}`);
     }

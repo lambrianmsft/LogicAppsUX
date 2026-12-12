@@ -1138,6 +1138,9 @@ async function main(): Promise<void> {
     assert.ok(preparation.includes('runtime-dependency-bootstrap-${preparationId}.cleanup-ledger.json'));
     assert.ok(preparation.includes("LA_E2E_CLI_REQUIRE_WORKSPACE_REGENERATION: '0'"));
     assert.ok(preparation.includes("LA_E2E_STRICT_DEPENDENCY_VALIDATION: '1'"));
+    assert.ok(preparation.includes("process.platform === 'win32' && runtimeEmpty"));
+    assert.ok(preparation.includes('LA_E2E_CLI_RUNTIME_DEPENDENCY_BOOTSTRAP_TIMEOUT_MS'));
+    assert.ok(preparation.includes('windowsColdRuntimeDependencyBootstrapTimeoutMs'));
     assert.ok(preparation.includes('await waitForRuntime(runtimeDependenciesRoot'));
     assert.ok(preparation.includes("run(['--label', 'createWorkspaceCoreMatrix']"));
     assert.ok(preparation.includes("LA_E2E_CLI_REQUIRE_WORKSPACE_REGENERATION: '1'"));

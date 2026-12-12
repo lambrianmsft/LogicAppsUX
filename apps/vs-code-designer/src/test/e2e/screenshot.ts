@@ -1583,7 +1583,7 @@ async function getSemanticContextBinding(
 }
 
 function canWaitForSemanticReadiness(expectation: ScreenshotExpectation): boolean {
-  return expectation.kind === 'discovery';
+  return expectation.kind === 'discovery' || expectation.kind === 'designerPanel';
 }
 
 async function reacquireSemanticContext(

@@ -1589,7 +1589,6 @@ export class HttpTimeoutComposeDriver extends ProvenDesignerCdpActions {
       overlays: [],
     };
     let panelStateObserved = false;
-    let settingsClickDispatched = false;
     let lastError: unknown;
     while (Date.now() < deadline) {
       try {
@@ -1601,7 +1600,7 @@ export class HttpTimeoutComposeDriver extends ProvenDesignerCdpActions {
             console.log('[http-timeout][http-panel] HTTP node-details panel is already open; preserving current selection');
           } else {
             console.log('[http-timeout][http-panel] HTTP node-details panel is closed; opening HTTP through proven CDP node interaction');
-            await localActions.clickNodeBrowserRouted(['HTTP']);
+            await localActions.clickNodeById('HTTP');
             continue;
           }
         }
@@ -1613,15 +1612,21 @@ export class HttpTimeoutComposeDriver extends ProvenDesignerCdpActions {
           );
           return;
         }
-        if (observation.httpPanelOpen && observation.settingsPoint) {
-          if (!settingsClickDispatched) {
+        if (observation.httpPanelOpen) {
+          console.log(
+            `[http-timeout][http-panel] Opening stable scoped Settings tab selected=${JSON.stringify(
+              observation.selectedNodeIdentity
+            )} tabs=${JSON.stringify(observation.tabText)}`
+          );
+          await localActions.openSettingsTab('HTTP');
+          observation = await this.httpSettingsPanelObservation(localCdp);
+          if (observation.settingsSelected) {
             console.log(
-              `[http-timeout][http-panel] Clicking scoped Settings tab selected=${JSON.stringify(
+              `[http-timeout][http-panel] Settings ready elapsedMs=${Date.now() - startedAt} selected=${JSON.stringify(
                 observation.selectedNodeIdentity
-              )} tabs=${JSON.stringify(observation.tabText)}`
+              )} tabs=${JSON.stringify(observation.tabText)} overlays=${JSON.stringify(observation.overlays)}`
             );
-            await clickPoint(localCdp, observation.settingsPoint);
-            settingsClickDispatched = true;
+            return;
           }
         }
       } catch (error) {

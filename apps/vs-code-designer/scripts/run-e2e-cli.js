@@ -1884,6 +1884,7 @@ async function runWorkspaceArtifactRegeneration({ run = runVscodeTest, waitForRu
   assert.ok(runtimeDependenciesRoot, 'Workspace artifact regeneration requires the direct family runtime dependency root');
   fs.mkdirSync(runtimeDependenciesRoot, { recursive: true });
   const runtimeEmpty = fs.readdirSync(runtimeDependenciesRoot).length === 0;
+  const { windowsColdRuntimeDependencyBootstrapTimeoutMs } = require('../out/test/e2e/runtimeDependencyBootstrapTimeout');
   const preparationRoot = getLifecycleArtifactDir('workspace-artifact-regeneration');
   fs.mkdirSync(preparationRoot, { recursive: true });
   const preparationId = randomUUID();
@@ -1909,6 +1910,11 @@ async function runWorkspaceArtifactRegeneration({ run = runVscodeTest, waitForRu
       LA_E2E_CLI_SUITE_CLEANUP_LEDGER_PATH: path.join(preparationRoot, `runtime-dependency-bootstrap-${preparationId}.cleanup-ledger.json`),
       LA_E2E_CLI_PROFILE_PHASE: 'workspace-artifact-regeneration-bootstrap',
       LA_E2E_CLI_USER_DATA_SUFFIX: `workspace-artifact-regeneration-bootstrap-${preparationId}`,
+      ...(process.platform === 'win32' && runtimeEmpty
+        ? {
+            LA_E2E_CLI_RUNTIME_DEPENDENCY_BOOTSTRAP_TIMEOUT_MS: String(windowsColdRuntimeDependencyBootstrapTimeoutMs),
+          }
+        : {}),
     },
   });
   assert.equal(bootstrapExit, 0, 'Workspace artifact regeneration runtime dependency bootstrap failed');
