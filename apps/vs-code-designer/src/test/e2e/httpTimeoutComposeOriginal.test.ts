@@ -265,13 +265,15 @@ async function provePt1sExecution(
           allTextIncludes: ['HTTP'],
           timeoutMs: Math.min(90_000, httpTimeoutComposeRemaining(deadline)),
           acceptCandidate: async (cdp, contextId) => {
-            const candidate = await cdp.evaluate<{ hasMonitoringCanvas: boolean; hasRunTrigger: boolean; text: string }>(
+            const candidate = await cdp.evaluate<{ hasMonitoringNode: boolean; hasRunTrigger: boolean; text: string }>(
               contextId,
               `(() => {
                 const isVisible = (element) => !!(element && (element.offsetWidth || element.offsetHeight || element.getClientRects().length));
                 const bodyText = document.body?.innerText || '';
+                const httpNode = document.getElementById('msla-node-HTTP');
+                const monitoringCanvas = httpNode?.closest('.react-flow');
                 return {
-                  hasMonitoringCanvas: Array.from(document.querySelectorAll('.react-flow')).some(isVisible),
+                  hasMonitoringNode: isVisible(httpNode) && isVisible(monitoringCanvas),
                   hasRunTrigger: Array.from(document.querySelectorAll('button')).some(
                     (button) => isVisible(button) && (button.textContent || '').trim() === 'Run trigger'
                   ),
@@ -280,8 +282,8 @@ async function provePt1sExecution(
               })()`
             );
             assert.ok(
-              candidate.hasMonitoringCanvas && !candidate.hasRunTrigger,
-              `Expected monitoring canvas without Overview Run trigger. Text=${candidate.text.slice(0, 1000)}`
+              candidate.hasMonitoringNode && !candidate.hasRunTrigger,
+              `Expected active monitoring HTTP node without Overview Run trigger. Text=${candidate.text.slice(0, 1000)}`
             );
           },
         });
@@ -361,6 +363,7 @@ function isRecoverableFailedHttpMonitoringEvidenceError(error: unknown): boolean
     return false;
   }
   return (
+    error.message.includes('Expected designer node "HTTP". Reason=Designer node not found') ||
     error.message.includes('Timed out waiting for details panel owned by Designer node HTTP') ||
     error.message.includes('Timed out waiting for HTTP timeout failed action monitoring details') ||
     (error.message.includes('Screenshot readiness failed for http-timeout-request-pt1s-http-action-failed') &&

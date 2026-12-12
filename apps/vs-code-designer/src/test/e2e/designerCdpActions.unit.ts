@@ -1427,85 +1427,33 @@ function testCurrentSettingsDomMapping(): void {
 }
 
 async function testCurrentMsnPanelCloseMapping(): Promise<void> {
-  const dom = new JSDOM(
-    `<html><body>
-      <section id="layout" class="msla-panel-layout msla-panel-border-selected">
-        <header>
-          <button id="msla-panel-header-close-nav" data-automation-id="msla-panel-header-close-nav" aria-label="Close">
-            <svg id="close-icon"><path id="close-path"></path></svg>
-          </button>
-        </header>
-        <div id="msla-node-details-panel-Get_current_weather">Get current weather</div>
-      </section>
-    </body></html>`,
-    { runScripts: 'outside-only', pretendToBeVisual: true }
-  );
-  const window = dom.window as any;
-  const { document, HTMLElement } = window;
-  const rect = (left: number, top: number, width: number, height: number) => ({
-    left,
-    top,
-    width,
-    height,
-    right: left + width,
-    bottom: top + height,
-  });
-  try {
-    Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', { configurable: true, value: () => undefined });
-    Object.defineProperty(HTMLElement.prototype, 'getBoundingClientRect', {
-      configurable: true,
-      value() {
-        return this.closest('#msla-panel-header-close-nav')
-          ? rect(450, 20, 24, 24)
-          : this.id === 'layout'
-            ? rect(0, 0, 480, 600)
-            : rect(0, 50, 480, 550);
-      },
-    });
-    Object.defineProperty(HTMLElement.prototype, 'getClientRects', {
-      configurable: true,
-      value() {
-        return [this.getBoundingClientRect()];
-      },
-    });
-    for (const dimension of ['offsetWidth', 'offsetHeight']) {
-      Object.defineProperty(HTMLElement.prototype, dimension, {
-        configurable: true,
-        get() {
-          const bounds = this.getBoundingClientRect();
-          return dimension === 'offsetWidth' ? bounds.width : bounds.height;
-        },
-      });
+  const actions = new MsnDesignerCdpActions(
+    {
+      evaluate: async () => 'msla-node-details-panel-Get_current_weather' as never,
+      send: async () => undefined,
+    },
+    1
+  ) as any;
+  const panelObservations = [true, false];
+  actions.hasDetailsPanel = async (panelId?: string) => {
+    if (panelId) {
+      assert.strictEqual(panelId, 'msla-node-details-panel-Get_current_weather');
     }
-    document.elementFromPoint = (x: number, y: number) =>
-      x >= 450 && x <= 474 && y >= 20 && y <= 44 ? document.getElementById('close-path') : document.getElementById('layout');
-    document.getElementById('msla-panel-header-close-nav').addEventListener('click', () => {
-      document.getElementById('layout')?.remove();
-    });
-    const sent: string[] = [];
-    const actions = new MsnDesignerCdpActions(
-      {
-        evaluate: async <T>(_contextId: number | undefined, expression: string) => window.eval(expression) as T,
-        send: async (method: string, params: Record<string, unknown> = {}) => {
-          if (method === 'Input.dispatchMouseEvent') {
-            sent.push(String(params.type));
-            if (params.type === 'mouseReleased') {
-              document
-                .elementFromPoint(Number(params.x), Number(params.y))
-                ?.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
-            }
-          }
-          return {};
-        },
-      } as any,
-      1
-    );
-    await actions.closePanel('current MSN panel');
-    assert.strictEqual(document.getElementById('layout'), null);
-    assert.deepStrictEqual(sent, ['mouseMoved', 'mousePressed', 'mouseReleased']);
-  } finally {
-    dom.window.close();
-  }
+    return panelObservations.shift() ?? false;
+  };
+  let browserClicks = 0;
+  actions.clickElementBrowserRouted = async (selectors: string[], label: string, options: { scrollIntoView?: boolean }) => {
+    browserClicks++;
+    assert.deepStrictEqual(selectors, [
+      '.msla-panel-layout.msla-panel-border-selected #msla-panel-header-close-nav[data-automation-id="msla-panel-header-close-nav"][aria-label="Close"]',
+    ]);
+    assert.strictEqual(label, 'Close');
+    assert.deepStrictEqual(options, { scrollIntoView: false });
+    return { ok: true };
+  };
+
+  await actions.closePanel('current MSN panel');
+  assert.strictEqual(browserClicks, 1, 'MSN Close must use one exact browser-routed physical input');
 }
 
 function testProvenAdapterUsesUnmodifiedMsnHelper(): void {
@@ -2285,13 +2233,11 @@ function testNodeAndPanelParity(): void {
 
   const panel = getMethod('MsnDesignerCdpActions', 'closePanel');
   assert.match(panel, /document\.querySelectorAll\('\.msla-panel-layout\.msla-panel-border-selected'\)/);
-  assert.match(panel, /nodePanels\.length !== 1/);
+  assert.match(panel, /panels\.length === 1 \? panels\[0\]\.id/);
   assert.match(panel, /#msla-panel-header-close-nav\[data-automation-id="msla-panel-header-close-nav"\]\[aria-label="Close"\]/);
-  assert.match(panel, /document\.elementFromPoint/);
-  assert.doesNotMatch(panel, /closeButton\.scrollIntoView/);
-  assert.match(panel, /Math\.min\(innerWidth, rect\.right\)/);
-  assert.match(panel, /closeTarget\.panelId/);
-  assert.match(panel, /this\.hasDetailsPanel\(closeTarget\.panelId\)/);
+  assert.match(panel, /clickElementBrowserRouted/);
+  assert.match(panel, /scrollIntoView: false/);
+  assert.match(panel, /this\.hasDetailsPanel\(panelId\)/);
   assert.match(panel, /setTimeout\(resolve, 750\)/);
   const hasPanel = getMethod('MsnDesignerCdpActions', 'hasDetailsPanel');
   assert.match(hasPanel, /\.msla-panel-layout\.msla-panel-border-selected/);
@@ -2491,6 +2437,11 @@ function testParameterAndSaveParity(): void {
   assert.match(parameter, /candidates: editables\(\)\.slice\(0, 20\)/);
   assert.match(parameter, /text: document\.body\?\.innerText \|\| ''/);
   assert.match(parameter, /Expected \$\{description\} parameter editor/);
+  assert.match(parameter, /const directMatches = editables\(\)\.filter\(matches\)/);
+  assert.match(parameter, /Exact parameter editor was not hit-testable/);
+  assert.match(parameter, /controls\.length !== 1/);
+  assert.match(parameter, /return actual === expected/);
+  assert.match(parameter, /parameter value \$\{value\}/);
 
   const save = getMethod('MsnDesignerCdpActions', 'save');
   assert.match(save, /this\.clickElement\(\['button\[aria-label="Save"\]'\], 'Save'\)/);

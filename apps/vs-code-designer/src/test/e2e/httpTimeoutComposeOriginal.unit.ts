@@ -275,7 +275,8 @@ async function main(): Promise<void> {
     assert.ok(source.includes("runStatus: 'Failed'"));
     assert.ok(source.includes("expectedStatus: 'Failed'"));
     assert.ok(source.includes('emptyHistory: true'));
-    assert.ok(source.includes('candidate.hasMonitoringCanvas && !candidate.hasRunTrigger'));
+    assert.ok(source.includes("document.getElementById('msla-node-HTTP')"));
+    assert.ok(source.includes('candidate.hasMonitoringNode && !candidate.hasRunTrigger'));
     assert.ok(source.includes("{ labels: ['URI'], value: endpoint }"));
     assert.ok(source.includes('semanticCdp: overviewCdp'));
     assert.ok(source.includes('semanticContextId: overviewContextId'));
@@ -286,6 +287,7 @@ async function main(): Promise<void> {
     assert.ok(source.includes('for (let attempt = 1; attempt <= 2; attempt++)'));
     assert.ok(source.includes('!isRecoverableFailedHttpMonitoringEvidenceError(error)'));
     assert.ok(source.includes("error.message.includes('Timed out waiting for details panel owned by Designer node HTTP')"));
+    assert.ok(source.includes('error.message.includes(\'Expected designer node "HTTP". Reason=Designer node not found\')'));
     assert.ok(source.includes("error.message.includes('monitoring-action-state-missing')"));
     assert.ok(source.includes('lost readiness; reselecting exact HTTP'));
     assert.ok(source.includes('http-timeout-request-pt1s-http-action-retry-'));

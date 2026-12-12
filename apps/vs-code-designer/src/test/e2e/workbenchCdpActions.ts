@@ -1,7 +1,7 @@
 import * as assert from 'node:assert/strict';
 import * as path from 'node:path';
 import { connectToVsCodeWorkbenchCdp, type CdpConnection } from './cdpClient';
-import { clickPoint, type CdpEvaluator, type Point } from './cdpFormHelpers';
+import { clickPoint, type CdpEvaluator, type Point, pressKey } from './cdpFormHelpers';
 import { operationDiagnostics as trace } from './operationDiagnostics';
 
 const remainingWorkbenchBudget = (deadline: number): number => {
@@ -452,6 +452,13 @@ export interface ContextSubmenuState {
   quickInputVisible: boolean;
 }
 
+export interface ActiveContextMenuItemState {
+  menuCount: number;
+  activeMenuIndex: number;
+  exact: boolean;
+  labels: string[];
+}
+
 export function readContextMenuState(cdp: CdpEvaluator, label: string): Promise<ContextMenuState> {
   return cdp.evaluate(
     undefined,
@@ -512,6 +519,57 @@ export function readContextSubmenuState(cdp: CdpEvaluator, submenuLabel: string,
         quickInputVisible:Array.from(document.querySelectorAll('.quick-input-widget input')).some(visible),
       };
     })()`
+  );
+}
+
+export function readActiveContextMenuItemState(cdp: CdpEvaluator, label: string): Promise<ActiveContextMenuItemState> {
+  return cdp.evaluate(
+    undefined,
+    `(() => { ${workbenchVisibleScript}
+      const menus=Array.from(document.querySelectorAll('.context-view .monaco-menu')).filter(visible);
+      const active=document.activeElement;
+      const item=active?.closest?.('.action-item') || active?.closest?.('.action-menu-item');
+      const action=item?.matches?.('.action-menu-item') ? item : item?.querySelector?.('.action-menu-item');
+      const actionLabel=action?.querySelector?.('.action-label');
+      const labels=[
+        actionLabel ? text(actionLabel) : '',
+        action?.getAttribute?.('aria-label') || '',
+        action?.getAttribute?.('title') || '',
+        item?.getAttribute?.('aria-label') || '',
+        item?.getAttribute?.('title') || '',
+      ].filter(Boolean);
+      return {
+        menuCount:menus.length,
+        activeMenuIndex:item ? menus.findIndex(menu => menu.contains(item)) : -1,
+        exact:labels.some(value => menuLabel(value)===menuLabel(${JSON.stringify(label.replace(/…/g, '...'))})),
+        labels,
+      };
+    })()`
+  );
+}
+
+export async function activateContextSubmenuCommandByKeyboard(cdp: CdpEvaluator, label: string, deadline: number): Promise<void> {
+  const client = boundedCdp(cdp, deadline);
+  await pressKey(client, 'ArrowRight', 'ArrowRight', 39);
+  await poll(
+    () => readActiveContextMenuItemState(client, label),
+    (state) => state.menuCount > 1 && state.activeMenuIndex === state.menuCount - 1,
+    deadline,
+    { operation: 'context-submenu-keyboard-enter' }
+  );
+  await pressKey(client, 'End', 'End', 35);
+  await poll(
+    () => readActiveContextMenuItemState(client, label),
+    (state) => state.menuCount > 1 && state.activeMenuIndex === state.menuCount - 1 && state.exact,
+    deadline,
+    { operation: 'context-submenu-keyboard-exact-command' }
+  );
+  await pressKey(client, 'Enter', 'Enter', 13);
+  await poll(
+    () => readContextMenuState(client, label),
+    (state) => state.menuCount === 0,
+    deadline,
+    { operation: 'context-submenu-keyboard-closed' }
   );
 }
 

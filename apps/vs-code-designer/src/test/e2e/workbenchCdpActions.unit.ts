@@ -4,6 +4,7 @@ import { test } from 'node:test';
 import type { CdpConnection } from './cdpClient';
 import type { CdpEvaluator } from './cdpFormHelpers';
 import {
+  activateContextSubmenuCommandByKeyboard,
   clickContextMenuText,
   clickText,
   command,
@@ -462,6 +463,38 @@ test('submenu label normalization accepts only an exact ellipsis suffix', async 
     const state = await readContextSubmenuState(fixture.cdp, 'Create Project (New)', 'Open wizard');
     assert.ok(state.submenuPoint);
     assert.equal(state.commandPoint, null, 'A distinct command ending in one period must not match an ellipsis command');
+  } finally {
+    fixture.dispose();
+  }
+});
+
+test('current Create Project submenu falls back to exact keyboard activation when the child command has no pointer point', async () => {
+  const fixture = workbenchDomFixture(contextSubmenuDom('Create Project (New)', 'Open wizard...'));
+  try {
+    const actions = fixture.document.querySelectorAll('.action-menu-item');
+    const parent = actions[0] as any;
+    const command = actions[1] as any;
+    parent.focus();
+    parent.addEventListener('keyup', (event: any) => {
+      if (event.key === 'ArrowRight') {
+        command.focus();
+      }
+    });
+    command.addEventListener('keyup', (event: any) => {
+      if (event.key === 'End') {
+        command.focus();
+      }
+      if (event.key === 'Enter') {
+        fixture.document.querySelector('.context-view')?.remove();
+      }
+    });
+
+    await activateContextSubmenuCommandByKeyboard(fixture.cdp, 'Open wizard', Date.now() + 1000);
+    assert.equal(fixture.document.querySelectorAll('.context-view').length, 0);
+    assert.deepEqual(
+      fixture.sent.filter((entry) => entry.method === 'Input.dispatchKeyEvent').map((entry) => entry.params.code),
+      ['ArrowRight', 'ArrowRight', 'End', 'End', 'Enter', 'Enter']
+    );
   } finally {
     fixture.dispose();
   }

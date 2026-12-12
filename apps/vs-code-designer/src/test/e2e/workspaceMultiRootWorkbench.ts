@@ -10,6 +10,7 @@ import { normalizeFsPath } from './testUtils';
 import { operationDiagnostics as trace } from './operationDiagnostics';
 import { diagnosticState } from '../../../scripts/e2e-cli-diagnostics';
 import {
+  activateContextSubmenuCommandByKeyboard,
   boundedCdp,
   clickContextMenuText,
   command as workbenchCommand,
@@ -251,12 +252,15 @@ export async function folderCreateNewProject(
       await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...submenu.submenuPoint });
       submenu = await poll(
         () => readContextSubmenuState(cdp, 'Create Project (New)', commandLabel),
-        (value) => value.menuCount > 1 && value.commandPoint !== null,
+        (value) => value.menuCount > 1,
         Math.min(deadline, Date.now() + 10000)
       );
     }
-    assert.ok(submenu.commandPoint, 'Create Project submenu must expose the exact current command geometry');
-    await clickContextMenuText(cdp, commandLabel, deadline);
+    if (submenu.commandPoint) {
+      await clickContextMenuText(cdp, commandLabel, deadline);
+    } else {
+      await activateContextSubmenuCommandByKeyboard(cdp, commandLabel, deadline);
+    }
     await options.checkpoint('menu-invoked');
     menuSpan.end();
   } catch (error) {

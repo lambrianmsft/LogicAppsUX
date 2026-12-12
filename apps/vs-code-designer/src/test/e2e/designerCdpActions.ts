@@ -871,7 +871,7 @@ export class MsnDesignerCdpActions {
   async clickElementBrowserRouted(
     selectors: string[],
     textToFind: string,
-    options: { requireTextMatch?: boolean; useLastMatch?: boolean } = {}
+    options: { requireTextMatch?: boolean; useLastMatch?: boolean; scrollIntoView?: boolean } = {}
   ): Promise<MsnDesignerClickResult> {
     let lastError: unknown;
     for (let attempt = 1; attempt <= 2; attempt++) {
@@ -885,6 +885,7 @@ export class MsnDesignerCdpActions {
             const textToFind = ${JSON.stringify(textToFind.toLowerCase())};
             const requireTextMatch = ${JSON.stringify(options.requireTextMatch !== false)};
             const useLastMatch = ${JSON.stringify(options.useLastMatch === true)};
+            const shouldScroll = ${JSON.stringify(options.scrollIntoView !== false)};
             const normalize = (value) => (value || '').replace(/\\s+/g, ' ').trim();
             const visible = (element) => {
               if (!(element instanceof HTMLElement) || !element.isConnected) return false;
@@ -905,7 +906,7 @@ export class MsnDesignerCdpActions {
             if (!(element instanceof HTMLElement)) {
               return { ok: false, reason: 'Element not found', text: document.body?.innerText || '' };
             }
-            element.scrollIntoView({ block: 'center', inline: 'center' });
+            if (shouldScroll) element.scrollIntoView({ block: 'center', inline: 'center' });
             window.__laDiscoveryClickTarget = element;
             const rect = element.getBoundingClientRect();
             return {
@@ -1384,107 +1385,30 @@ export class MsnDesignerCdpActions {
       return;
     }
 
-    const closeTarget = await this.cdp.evaluate<{
-      ok: boolean;
-      reason?: string;
-      point?: Point;
-      panelId?: string;
-      candidates?: string[];
-      panelText?: string;
-      hitTarget?: string;
-    }>(
+    const panelId = await this.cdp.evaluate<string | undefined>(
       this.contextId,
       `(() => {
-        const normalize = (value) => (value || '').replace(/\\s+/g, ' ').trim();
         const isVisible = (element) => !!(element && (element.offsetWidth || element.offsetHeight || element.getClientRects().length));
         const layouts = Array.from(document.querySelectorAll('.msla-panel-layout.msla-panel-border-selected'))
-          .filter(isVisible)
-          .filter((panel) => {
-            const rect = panel.getBoundingClientRect();
-            return rect.width > 250 && rect.height > 200;
-          });
+          .filter(isVisible);
         const layout = layouts.length === 1 ? layouts[0] : undefined;
-        const candidates = Array.from(document.querySelectorAll('[data-automation-id="msla-panel-header-close-nav"], button[aria-label="Close"]'))
-          .filter(isVisible)
-          .slice(0, 10)
-          .map((element) => {
-            const rect = element.getBoundingClientRect();
-            return normalize(element.getAttribute('data-automation-id') || element.getAttribute('aria-label') || element.textContent || '') +
-              ' @ ' + Math.round(rect.left) + ',' + Math.round(rect.top);
-          });
-        if (!(layout instanceof HTMLElement)) {
-          return { ok: false, reason: 'Visible selected details panel layout not found', candidates, panelText: document.body?.innerText || '' };
-        }
-
-        const nodePanels = Array.from(layout.querySelectorAll('[id^="msla-node-details-panel-"]')).filter(isVisible);
-        if (nodePanels.length !== 1) {
-          return {
-            ok: false,
-            reason: 'Visible selected details panel content was missing or ambiguous',
-            candidates,
-            panelText: normalize(layout.textContent).slice(0, 1000),
-          };
-        }
-        const closeButtons = Array.from(
-          layout.querySelectorAll(
-            '#msla-panel-header-close-nav[data-automation-id="msla-panel-header-close-nav"][aria-label="Close"]'
-          )
-        )
-          .filter(isVisible)
-          .filter((button) => !button.disabled && button.getAttribute('aria-disabled') !== 'true');
-        if (closeButtons.length !== 1) {
-          return {
-            ok: false,
-            reason: 'Exact details panel Close button was missing or ambiguous',
-            candidates,
-            panelText: normalize(layout.textContent).slice(0, 1000),
-          };
-        }
-
-        const closeButton = closeButtons[0];
-        const rect = closeButton.getBoundingClientRect();
-        const left = Math.max(0, rect.left);
-        const top = Math.max(0, rect.top);
-        const right = Math.min(innerWidth, rect.right);
-        const bottom = Math.min(innerHeight, rect.bottom);
-        const xs = [(left + right) / 2, left + (right - left) * 0.25, left + (right - left) * 0.75];
-        const ys = [(top + bottom) / 2, top + (bottom - top) * 0.25, top + (bottom - top) * 0.75];
-        let point;
-        let hit;
-        for (const y of ys) {
-          for (const x of xs) {
-            const candidate = document.elementFromPoint(x, y);
-            if (candidate && (candidate === closeButton || closeButton.contains(candidate))) {
-              point = { x, y };
-              hit = candidate;
-              break;
-            }
-          }
-          if (point) break;
-        }
-        return {
-          ok: !!point,
-          reason: point ? undefined : 'Exact details panel Close button was not hit-testable',
-          point,
-          panelId: nodePanels[0].id,
-          candidates,
-          panelText: normalize(layout.textContent).slice(0, 1000),
-          hitTarget: normalize(hit?.getAttribute?.('aria-label') || hit?.tagName || ''),
-        };
+        if (!(layout instanceof HTMLElement)) return undefined;
+        const panels = Array.from(layout.querySelectorAll('[id^="msla-node-details-panel-"]')).filter(isVisible);
+        return panels.length === 1 ? panels[0].id : undefined;
       })()`
     );
-    assert.ok(
-      closeTarget.ok && closeTarget.point,
-      `${description} Close button should be clickable before adding another operation. Reason=${closeTarget.reason} candidates=${JSON.stringify(
-        closeTarget.candidates
-      )} panelText=${closeTarget.panelText?.slice(0, 1000)}`
-    );
+    assert.ok(panelId, `${description} must bind the exact current details panel before closing`);
     console.log(`[workspace-lifecycle] Closing ${description} details panel`);
-    await clickPoint(this.cdp, closeTarget.point);
+    await this.clickElementBrowserRouted(
+      [
+        '.msla-panel-layout.msla-panel-border-selected #msla-panel-header-close-nav[data-automation-id="msla-panel-header-close-nav"][aria-label="Close"]',
+      ],
+      'Close',
+      { scrollIntoView: false }
+    );
 
-    assert.ok(closeTarget.panelId, `${description} must bind the exact current details panel before closing`);
     await this.waitUntil(
-      async () => !(await this.hasDetailsPanel(closeTarget.panelId)),
+      async () => !(await this.hasDetailsPanel(panelId)),
       15000,
       `${description} to close before adding another operation`
     );
@@ -1539,12 +1463,21 @@ export class MsnDesignerCdpActions {
             .join(' ')
             .toLowerCase();
         const matches = (element) => labels.some((label) => elementText(element).includes(label));
+        const pointFor = (element) => {
+          if (!(element instanceof HTMLElement)) return null;
+          element.scrollIntoView({ block: 'center', inline: 'center' });
+          const rect = element.getBoundingClientRect();
+          const point = { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+          const hit = document.elementFromPoint(point.x, point.y);
+          return hit && (hit === element || element.contains(hit)) ? point : null;
+        };
 
-        const direct = editables().find(matches);
-        if (direct instanceof HTMLElement) {
-          direct.scrollIntoView({ block: 'center', inline: 'center' });
-          const rect = direct.getBoundingClientRect();
-          return { ok: true, point: { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 } };
+        const directMatches = editables().filter(matches);
+        if (directMatches.length === 1) {
+          const point = pointFor(directMatches[0]);
+          return point
+            ? { ok: true, point }
+            : { ok: false, reason: 'Exact parameter editor was not hit-testable', candidates: [elementText(directMatches[0])] };
         }
 
         const labelCandidates = Array.from(root.querySelectorAll('label, span, div, p, [data-automation-id], [data-testid]'))
@@ -1561,11 +1494,10 @@ export class MsnDesignerCdpActions {
             const editable = editableSelectors
               .flatMap((selector) => Array.from(container.querySelectorAll(selector)))
               .filter(isVisible)
-              .filter(isEditable)[0];
-            if (editable instanceof HTMLElement) {
-              editable.scrollIntoView({ block: 'center', inline: 'center' });
-              const rect = editable.getBoundingClientRect();
-              return { ok: true, point: { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 } };
+              .filter(isEditable);
+            if (editable.length === 1) {
+              const point = pointFor(editable[0]);
+              if (point) return { ok: true, point };
             }
             container = container.parentElement;
           }
@@ -1595,6 +1527,41 @@ export class MsnDesignerCdpActions {
 
     await clickPoint(this.cdp, focusResult.point);
     await this.replaceFocused(value);
+    await this.waitUntil(
+      () =>
+        this.cdp.evaluate<boolean>(
+          this.contextId,
+          `(() => {
+            const labels = ${JSON.stringify(labels.map((label) => label.toLowerCase()))};
+            const expected = ${JSON.stringify(value)};
+            const normalize = (input) => (input || '').replace(/\\s+/g, ' ').trim();
+            const isVisible = (element) => !!(element && (element.offsetWidth || element.offsetHeight || element.getClientRects().length));
+            const panels = Array.from(document.querySelectorAll('[id^="msla-node-details-panel-"]')).filter(isVisible);
+            if (panels.length !== 1) return false;
+            const controls = Array.from(panels[0].querySelectorAll('input:not([type="hidden"]), textarea, [contenteditable="true"]'))
+              .filter(isVisible)
+              .filter((element) => {
+                const identity = [
+                  element.getAttribute('aria-label'),
+                  element.getAttribute('placeholder'),
+                  element.getAttribute('title'),
+                  element.getAttribute('data-testid'),
+                  element.getAttribute('data-automation-id'),
+                ].map(normalize).filter(Boolean).join(' ').toLowerCase();
+                return labels.some((label) => identity.includes(label));
+              });
+            if (controls.length !== 1) return false;
+            const control = controls[0];
+            const actual =
+              control instanceof HTMLInputElement || control instanceof HTMLTextAreaElement
+                ? control.value
+                : control.textContent || '';
+            return actual === expected;
+          })()`
+        ),
+      30000,
+      `${description} parameter value ${value}`
+    );
   }
 
   async replaceFocused(value: string): Promise<void> {
