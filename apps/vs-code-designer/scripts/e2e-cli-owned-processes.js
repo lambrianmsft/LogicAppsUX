@@ -364,17 +364,28 @@ function createOwnedProcessCleanup({
       if (!current) {
         continue;
       }
+      let target = record;
       if (!sameProcess(identity(current), record, platform)) {
-        fail('captured-process-identity-changed');
+        const successors = scopedProcesses(table).filter((candidate) => candidate.pid === record.pid);
+        if (successors.length > 1) {
+          fail('ambiguous-process-observation');
+        }
+        if (successors.length === 1) {
+          target = { ...successors[0], ancestry: ancestry(successors[0], table) };
+        } else {
+          // The captured identity exited and its PID was reused outside the
+          // dependency-owned executable scope. Never act on the replacement.
+          continue;
+        }
       }
       // Reparenting is admissible only for this same identity captured before teardown.
       if (typeof terminateExact !== 'function') {
         fail('owned-process-still-alive-observation-only');
       }
       const budget = remaining();
-      actions.push({ pid: record.pid, creationIdentity: record.creationIdentity, requested: true });
+      actions.push({ pid: target.pid, creationIdentity: target.creationIdentity, requested: true });
       try {
-        await terminateExact({ ...record, ancestry: record.ancestry.map((ancestor) => ({ ...ancestor })) }, budget);
+        await terminateExact({ ...target, ancestry: target.ancestry.map((ancestor) => ({ ...ancestor })) }, budget);
       } catch (error) {
         if (error instanceof OwnedProcessEvidenceError) {
           throw error;
@@ -388,7 +399,10 @@ function createOwnedProcessCleanup({
       const current = finalTable.get(record.pid);
       if (current) {
         if (!sameProcess(identity(current), record, platform)) {
-          fail('captured-process-identity-changed');
+          if (scopedProcesses(finalTable).some((candidate) => candidate.pid === record.pid)) {
+            fail('captured-process-identity-changed');
+          }
+          continue;
         }
         fail('owned-process-exit-not-observed');
       }

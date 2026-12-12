@@ -133,8 +133,6 @@ for (const platform of ['linux', 'win32']) {
 }
 
 for (const [name, change, reason] of [
-  ['reused captured PID', (context) => [{ ...context.child, creationIdentity: 'replacement' }], 'captured-process-identity-changed'],
-  ['changed captured executable', (context) => [{ ...context.child, executable: process.execPath }], 'captured-process-identity-changed'],
   ['missing captured creation identity', (context) => [{ ...context.child, creationIdentity: '' }], 'missing-process-identity'],
   ['new unobserved process in the owned executable scope', (context) => [{ ...context.child, pid: 104 }], 'uncaptured-owned-scope-process'],
 ]) {
@@ -150,6 +148,65 @@ for (const [name, change, reason] of [
     );
   });
 }
+
+test('a newly observed same-PID successor in the owned executable scope is terminated by its exact current identity', async (t) => {
+  const context = fixture(t);
+  const guard = context.guard();
+  await guard.capture();
+  const successorIdentity = context.creationIdentity(400);
+  context.setTable([context.owner, context.ancestor, { ...context.child, creationIdentity: successorIdentity }]);
+  const terminal = await guard.finalize();
+  assert.equal(terminal.processExitVerified, true);
+  assert.deepEqual(terminal.actions, [{ pid: context.child.pid, creationIdentity: successorIdentity, requested: true }]);
+  const termination = context.calls.find((call) => call.kind === 'terminate');
+  assert.equal(termination.record.creationIdentity, successorIdentity);
+  assert.equal(termination.record.executable, fs.realpathSync(context.executable));
+});
+
+test('a same-PID successor with a changed executable remains owned only inside the exact dependency root and current ancestry', async (t) => {
+  const context = fixture(t);
+  const replacement = path.join(context.dependencies, 'Replacement-Runtime.exe');
+  fs.writeFileSync(replacement, '');
+  const guard = context.guard();
+  await guard.capture();
+  const successorIdentity = context.creationIdentity(400);
+  context.setTable([context.owner, context.ancestor, { ...context.child, creationIdentity: successorIdentity, executable: replacement }]);
+  const terminal = await guard.finalize();
+  assert.equal(terminal.processExitVerified, true);
+  const termination = context.calls.find((call) => call.kind === 'terminate');
+  assert.equal(termination.record.creationIdentity, successorIdentity);
+  assert.equal(termination.record.executable, fs.realpathSync(replacement));
+});
+
+test('captured PID reuse outside the owned executable scope proves the original identity exited without touching the replacement', async (t) => {
+  const context = fixture(t);
+  const guard = context.guard();
+  await guard.capture();
+  context.setTable([
+    context.owner,
+    context.ancestor,
+    { ...context.child, creationIdentity: context.creationIdentity(400), executable: process.execPath },
+  ]);
+  const terminal = await guard.finalize();
+  assert.equal(terminal.processExitVerified, true);
+  assert.deepEqual(terminal.actions, []);
+  assert.equal(
+    context.calls.some((call) => call.kind === 'terminate'),
+    false
+  );
+});
+
+test('a same-PID successor inside the owned executable scope without current owner ancestry is fatal without termination', async (t) => {
+  const context = fixture(t);
+  const guard = context.guard();
+  await guard.capture();
+  context.setTable([context.owner, { ...context.child, parentPid: 999, creationIdentity: context.creationIdentity(400) }]);
+  await assert.rejects(guard.finalize(), (error) => error.reason === 'unproven-process-ancestry');
+  assert.equal(
+    context.calls.some((call) => call.kind === 'terminate'),
+    false
+  );
+});
 
 for (const [name, table, reason] of [
   ['missing owner', (context) => [context.ancestor, context.child], 'owner-process-identity-changed'],

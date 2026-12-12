@@ -466,14 +466,25 @@ export function readContextMenuState(cdp: CdpEvaluator, label: string): Promise<
         const menus=Array.from(document.querySelectorAll('.context-view .monaco-menu')).filter(visible);
         const candidates=menus.flatMap(menu => Array.from(menu.querySelectorAll('.action-menu-item')))
           .filter(visible)
-          .map(e => ({
-            element: e,
-            text: text(e.querySelector('.action-label') || e),
-            // Monaco puts disabled state on the item/container, NOT its label span.
-            enabled: !e.disabled && !e.closest('[aria-disabled="true"], .disabled'),
-            point: point(e.closest('.action-item') || e) || point(e),
-          }));
-        const matches=candidates.filter(entry => menuLabel(entry.text)===menuLabel(${JSON.stringify(label.replace(/…/g, '...'))}) && entry.enabled && entry.point);
+          .map(e => {
+            const actionLabel=e.querySelector('.action-label');
+            const labels=[
+              actionLabel ? text(actionLabel) : '',
+              e.getAttribute('aria-label') || '',
+              e.getAttribute('title') || '',
+            ].filter(Boolean);
+            return {
+              element: e,
+              text: labels[0] || text(e),
+              labels,
+              // Monaco puts disabled state on the item/container, NOT its label span.
+              enabled: !e.disabled && !e.closest('[aria-disabled="true"], .disabled'),
+              point: point(e.closest('.action-item') || e) || point(e),
+            };
+          });
+        const matches=candidates.filter(entry =>
+          entry.labels.some(value => menuLabel(value)===menuLabel(${JSON.stringify(label.replace(/…/g, '...'))})) &&
+          entry.enabled && entry.point);
         const active=document.activeElement;
         return {
           menuCount: menus.length,
@@ -495,18 +506,26 @@ export function readContextSubmenuState(cdp: CdpEvaluator, submenuLabel: string,
         Array.from(menu.querySelectorAll('.action-menu-item')).filter(visible).map(element => {
           const owner=element.closest('.action-item') || element;
           const rect=owner.getBoundingClientRect();
+          const actionLabel=element.querySelector('.action-label');
+          const labels=[
+            actionLabel ? text(actionLabel) : '',
+            element.getAttribute('aria-label') || '',
+            element.getAttribute('title') || '',
+          ].filter(Boolean);
           return {
             menuIndex,
             element,
-            text:text(element.querySelector('.action-label') || element),
+            text:labels[0] || text(element),
+            labels,
             enabled:!element.disabled && !element.closest('[aria-disabled="true"], .disabled'),
             point:point(owner) || point(element),
             bounds:{left:rect.left,top:rect.top,right:rect.right,bottom:rect.bottom},
           };
         }));
-      const exactPoint=label => {
+      const exactPoint=(label,menuIndex) => {
         const matches=candidates.filter(entry =>
-          menuLabel(entry.text)===menuLabel(label.replace(/…/g,'...')) && entry.enabled && entry.point);
+          (menuIndex===undefined || entry.menuIndex===menuIndex) &&
+          entry.labels.some(value => menuLabel(value)===menuLabel(label.replace(/…/g,'...'))) && entry.enabled && entry.point);
         return matches.length===1 ? matches[0].point : null;
       };
       return {
@@ -515,7 +534,7 @@ export function readContextSubmenuState(cdp: CdpEvaluator, submenuLabel: string,
           menuIndex:entry.menuIndex,text:entry.text,enabled:entry.enabled,hitTestable:!!entry.point,bounds:entry.bounds
         })),
         submenuPoint:exactPoint(${JSON.stringify(submenuLabel)}),
-        commandPoint:exactPoint(${JSON.stringify(commandLabel)}),
+        commandPoint:menus.length > 1 ? exactPoint(${JSON.stringify(commandLabel)},menus.length-1) : null,
         quickInputVisible:Array.from(document.querySelectorAll('.quick-input-widget input')).some(visible),
       };
     })()`

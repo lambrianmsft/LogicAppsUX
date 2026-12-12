@@ -12,7 +12,6 @@ import { diagnosticState } from '../../../scripts/e2e-cli-diagnostics';
 import {
   activateContextSubmenuCommandByKeyboard,
   boundedCdp,
-  clickContextMenuText,
   command as workbenchCommand,
   poll,
   readContextMenuState,
@@ -257,7 +256,13 @@ export async function folderCreateNewProject(
       );
     }
     if (submenu.commandPoint) {
-      await clickContextMenuText(cdp, commandLabel, deadline);
+      await clickPoint(cdp, submenu.commandPoint);
+      await poll(
+        () => readContextSubmenuState(cdp, 'Create Project (New)', commandLabel),
+        (value) => value.menuCount === 0,
+        deadline,
+        { operation: 'context-submenu-pointer-closed', parentOperation: menuSpan.id }
+      );
     } else {
       await activateContextSubmenuCommandByKeyboard(cdp, commandLabel, deadline);
     }

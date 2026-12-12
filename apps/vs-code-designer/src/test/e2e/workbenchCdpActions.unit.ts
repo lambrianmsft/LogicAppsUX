@@ -468,6 +468,55 @@ test('submenu label normalization accepts only an exact ellipsis suffix', async 
   }
 });
 
+test('current submenu resolves the exact accessible command label when rendered label text is duplicated', async () => {
+  const fixture = workbenchDomFixture(contextSubmenuDom('Create Project (New)', 'Open wizard...'));
+  try {
+    const command = fixture.document.querySelectorAll('.action-menu-item')[1];
+    command.setAttribute('aria-label', 'Open wizard');
+    command.querySelector('.action-label').textContent = 'Open wizard...Open wizard...';
+    const state = await readContextSubmenuState(fixture.cdp, 'Create Project (New)', 'Open wizard');
+    assert.ok(state.commandPoint, 'Exact accessible label must own the physical child-menu point');
+  } finally {
+    fixture.dispose();
+  }
+});
+
+test('current submenu binds an exact duplicate command label to the child menu owner', async () => {
+  const fixture = workbenchDomFixture(contextSubmenuDom('Create Project (New)', 'Open wizard...'));
+  try {
+    const parentMenu = fixture.document.querySelectorAll('.actions-container')[0];
+    parentMenu.insertAdjacentHTML(
+      'beforeend',
+      `<li class="action-item" data-box="400,70,250,25">
+        <a class="action-menu-item" role="menuitem" tabindex="0">
+          <span class="action-label">Open wizard...</span>
+        </a>
+      </li>`
+    );
+    const state = await readContextSubmenuState(fixture.cdp, 'Create Project (New)', 'Open wizard');
+    assert.deepEqual(state.commandPoint, { x: 775, y: 52.5 });
+    assert.equal(
+      state.candidates.filter((candidate) => candidate.text === 'Open wizard...').length,
+      2,
+      'The exact label remains duplicated across the parent and child menus'
+    );
+  } finally {
+    fixture.dispose();
+  }
+});
+
+test('parent-menu duplicate cannot be returned as the child command', async () => {
+  const fixture = workbenchDomFixture(contextMenuDom([{ label: 'Create Project (New)' }, { label: 'Open wizard...' }]));
+  try {
+    const state = await readContextSubmenuState(fixture.cdp, 'Create Project (New)', 'Open wizard');
+    assert.equal(state.menuCount, 1);
+    assert.ok(state.submenuPoint);
+    assert.equal(state.commandPoint, null);
+  } finally {
+    fixture.dispose();
+  }
+});
+
 test('current Create Project submenu falls back to exact keyboard activation when the child command has no pointer point', async () => {
   const fixture = workbenchDomFixture(contextSubmenuDom('Create Project (New)', 'Open wizard...'));
   try {
