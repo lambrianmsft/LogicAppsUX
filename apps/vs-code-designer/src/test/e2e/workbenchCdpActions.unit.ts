@@ -431,17 +431,23 @@ test('production-shaped menu uses the label without keybindings, ancestor disabl
   }
 });
 
-test('current Create Project submenu geometry accepts the already-open child menu when it occludes the parent item center', async () => {
+test('current Create Project submenu geometry uses the action-item owner when the child command anchor is not the hit target', async () => {
   const fixture = workbenchDomFixture(contextSubmenuDom('Create Project (New)', 'Open wizard'));
   try {
+    const command = fixture.document.querySelectorAll('.action-menu-item')[1];
+    const rect = command.getBoundingClientRect();
+    assert.ok(
+      fixture.document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2)?.classList.contains('action-item'),
+      'Current Monaco submenu geometry resolves the command center to its action-item owner'
+    );
     const state = await readContextSubmenuState(fixture.cdp, 'Create Project (New)', 'Open wizard');
     assert.equal(state.menuCount, 2);
-    assert.equal(state.submenuPoint, null, 'The open child menu intentionally covers the parent submenu center');
+    assert.ok(state.submenuPoint);
     assert.ok(state.commandPoint, 'The exact current child command remains independently hit-testable');
     assert.deepEqual(
       state.candidates.map(({ menuIndex, text, hitTestable }) => ({ menuIndex, text, hitTestable })),
       [
-        { menuIndex: 0, text: 'Create Project (New)', hitTestable: false },
+        { menuIndex: 0, text: 'Create Project (New)', hitTestable: true },
         { menuIndex: 1, text: 'Open wizard', hitTestable: true },
       ]
     );

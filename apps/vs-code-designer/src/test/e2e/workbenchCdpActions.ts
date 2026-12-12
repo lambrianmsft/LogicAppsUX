@@ -460,7 +460,7 @@ export function readContextMenuState(cdp: CdpEvaluator, label: string): Promise<
             text: text(e.querySelector('.action-label') || e),
             // Monaco puts disabled state on the item/container, NOT its label span.
             enabled: !e.disabled && !e.closest('[aria-disabled="true"], .disabled'),
-            point: point(e),
+            point: point(e.closest('.action-item') || e) || point(e),
           }));
         const matches=candidates.filter(entry => normalized(entry.text)===normalized(${JSON.stringify(label.replace(/…/g, '...'))}) && entry.enabled && entry.point);
         const active=document.activeElement;
@@ -482,13 +482,14 @@ export function readContextSubmenuState(cdp: CdpEvaluator, submenuLabel: string,
       const menus=Array.from(document.querySelectorAll('.context-view .monaco-menu')).filter(visible);
       const candidates=menus.flatMap((menu,menuIndex) =>
         Array.from(menu.querySelectorAll('.action-menu-item')).filter(visible).map(element => {
-          const rect=element.getBoundingClientRect();
+          const owner=element.closest('.action-item') || element;
+          const rect=owner.getBoundingClientRect();
           return {
             menuIndex,
             element,
             text:text(element.querySelector('.action-label') || element),
             enabled:!element.disabled && !element.closest('[aria-disabled="true"], .disabled'),
-            point:point(element),
+            point:point(owner) || point(element),
             bounds:{left:rect.left,top:rect.top,right:rect.right,bottom:rect.bottom},
           };
         }));

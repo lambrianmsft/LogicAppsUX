@@ -727,7 +727,7 @@ jobs:
           $workspaceSnapshotsRoot = Join-Path '$(Build.SourcesDirectory)' 'apps/vs-code-designer/.vscode-test/generated-workspaces/${{ parameters.suiteId }}'
           $regenerationEvidenceRoot = Join-Path '$(Build.SourcesDirectory)' 'apps/vs-code-designer/.vscode-test/workspace-regeneration-${{ parameters.shortName }}'
           $processEvidenceRoot = Join-Path '$(Build.SourcesDirectory)' 'apps/vs-code-designer/.vscode-test/lifecycle/${{ parameters.suiteId }}/msn-weather-lifecycle'
-          $cancelRoot = Join-Path '$(Build.SourcesDirectory)' 'apps/vs-code-designer/.vscode-test/workspace-cancel'
+          $cancelRoot = $null
           $cancelDestination = Join-Path $diagnosticsRoot 'workspace-cancel'
 
           function Redact-DiagnosticText {
@@ -868,7 +868,16 @@ jobs:
             }
           }
           if ('${{ parameters.suiteId }}' -eq 'createWorkspaceCoreMatrix') {
-            if (Test-Path $cancelRoot) {
+            $cancelParent = Split-Path -Parent $evidenceManifestSource
+            $cancelRoots = @(Get-ChildItem -LiteralPath $cancelParent -Directory -Filter 'workspace-cancel-*' -ErrorAction SilentlyContinue)
+            if ($cancelRoots.Count -eq 1) {
+              $cancelRoot = [IO.Path]::GetFullPath($cancelRoots[0].FullName)
+              $expectedCancelParent = [IO.Path]::GetFullPath($cancelParent)
+              $comparison = [StringComparison]::Ordinal
+              if ($IsWindows) { $comparison = [StringComparison]::OrdinalIgnoreCase }
+              if (-not [IO.Path]::GetDirectoryName($cancelRoot).Equals($expectedCancelParent, $comparison)) {
+                throw 'Workspace Cancel diagnostics root escapes the suite evidence directory.'
+              }
               New-Item -ItemType Directory -Force -Path $cancelDestination | Out-Null
               foreach ($cancelName in @('invocation.json', 'wizard-handoff.json', 'final-result.json', 'code.log', 'cancel.log', 'vscode-logs')) {
                 $cancelSource = Join-Path $cancelRoot $cancelName
@@ -879,7 +888,7 @@ jobs:
                 }
               }
             } else {
-              $missingRequiredFiles += $cancelRoot
+              $missingRequiredFiles += "Exactly one current workspace Cancel diagnostic invocation is required: $cancelParent"
             }
           }
           if ('${{ parameters.suiteId }}' -eq 'workspaceMultiRoot') {

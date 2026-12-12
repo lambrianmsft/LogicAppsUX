@@ -951,9 +951,13 @@ export const screenshotReadinessDomScript = `
       if (!clipped) {
         return false;
       }
-      const sampleX = Math.min(Math.max(clipped.left + clipped.width / 2, 0), Math.max(window.innerWidth - 1, 0));
-      const sampleY = Math.min(Math.max(clipped.top + clipped.height / 2, 0), Math.max(window.innerHeight - 1, 0));
-      return pointHitsElement(element, sampleX, sampleY);
+      const xs = [0.5, 0.25, 0.75].map((ratio) =>
+        Math.min(Math.max(clipped.left + clipped.width * ratio, 0), Math.max(window.innerWidth - 1, 0))
+      );
+      const ys = [0.5, 0.25, 0.75].map((ratio) =>
+        Math.min(Math.max(clipped.top + clipped.height * ratio, 0), Math.max(window.innerHeight - 1, 0))
+      );
+      return ys.some((sampleY) => xs.some((sampleX) => pointHitsElement(element, sampleX, sampleY)));
     };
     const candidates = Array.from(root?.querySelectorAll?.('*') || [])
       .filter((element) => element instanceof HTMLElement && isUnobscuredSemanticElement(element))

@@ -107,8 +107,8 @@ export function contextSubmenuDom(submenuLabel: string, commandLabel: string): s
     </div></div>
     <div class="monaco-menu" role="presentation"><div class="monaco-action-bar vertical">
       <ul class="actions-container" role="menu" tabindex="0">
-        <li class="action-item">
-          <a class="action-menu-item" role="menuitem" tabindex="0" data-box="510,40,250,25">
+        <li class="action-item" data-box="650,40,250,25">
+          <a class="action-menu-item" role="menuitem" tabindex="0">
             <span class="action-label">${commandLabel}</span>
           </a>
         </li>

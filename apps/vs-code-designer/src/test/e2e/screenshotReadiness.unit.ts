@@ -47,6 +47,7 @@ async function main(): Promise<void> {
   testDesignerPanelRequiresExactAccessibleFieldSection();
   testDesignerPanelUsesVisibleHeaderFallbackOnlyInsideActivePanel();
   testDesignerPanelRequiresConcreteScopedSemanticText();
+  testDesignerPanelAcceptsPartiallyUnobscuredSemanticText();
   testDesignerPanelReportsSplitIdentitySemanticAndFieldDiagnostics();
   testDesignerPanelRequiresExactFailedOnlyRunAfter();
   testDesignerPanelRejectsWrongRunAfterPanelPredecessorAndStatuses();
@@ -1243,6 +1244,43 @@ function testDesignerPanelRequiresConcreteScopedSemanticText(): void {
     assert.ok(snapshot.reasonCodes.includes('designer-panel-required-text-mismatch'), JSON.stringify(snapshot));
     assert.ok(!snapshot.reasonCodes.includes('designer-panel-field-mismatch'), JSON.stringify(snapshot));
   }
+}
+
+function testDesignerPanelAcceptsPartiallyUnobscuredSemanticText(): void {
+  const snapshot = (coverBounds: FakeElement['bounds']) => {
+    const locationLabel = new FakeElement('label', {}, [], 'Location');
+    locationLabel.bounds = { left: 20, top: 20, width: 100, height: 20, right: 120, bottom: 40 };
+    const locationInput = new FakeInputElement('input', { 'aria-label': 'Location', value: '98058' });
+    locationInput.bounds = { left: 20, top: 60, width: 220, height: 32, right: 240, bottom: 92 };
+    const cover = new FakeElement('div', {}, [], 'dynamic content');
+    cover.bounds = coverBounds;
+    return runProbe(
+      new FakeDocument(
+        new FakeElement('body', {}, [
+          designerPanel({
+            title: 'Get current weather',
+            nodeId: 'Get_current_weather',
+            text: '',
+            fields: [new FakeElement('div', { class: 'ms-TextField' }, [locationLabel, locationInput])],
+          }),
+          cover,
+        ])
+      ),
+      {
+        kind: 'designerPanel',
+        label: 'msn-weather-action-configured',
+        actionTitle: 'Get current weather',
+        requiredText: ['Location'],
+        fields: [{ labels: ['Location'], value: '98058' }],
+      }
+    );
+  };
+  const centerCovered = snapshot({ left: 55, top: 20, width: 30, height: 20, right: 85, bottom: 40 });
+  const fullyCovered = snapshot({ left: 20, top: 20, width: 100, height: 20, right: 120, bottom: 40 });
+
+  assert.strictEqual(centerCovered.ready, true, JSON.stringify(centerCovered));
+  assert.strictEqual(fullyCovered.ready, false, JSON.stringify(fullyCovered));
+  assert.ok(fullyCovered.reasonCodes.includes('designer-panel-required-text-mismatch'));
 }
 
 function testDesignerPanelReportsSplitIdentitySemanticAndFieldDiagnostics(): void {

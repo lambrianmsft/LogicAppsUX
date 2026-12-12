@@ -869,9 +869,7 @@ async function assertCurrentDesignerFrame(cdp: CdpEvaluator, contextId: number):
         return rect.width > 0 && rect.height > 0 && style.display !== 'none' &&
           style.visibility !== 'hidden' && style.opacity !== '0';
       };
-      const canvasCount = Array.from(document.querySelectorAll(
-        '.react-flow, .msla-designer-canvas, [data-automation-id="msla-designer-canvas"]'
-      )).filter(visible).length;
+      const canvasCount = Array.from(document.querySelectorAll('.react-flow')).filter(visible).length;
       const toolbarCount = Array.from(document.querySelectorAll('[role="toolbar"]')).filter(visible).filter((toolbar) =>
         Array.from(toolbar.querySelectorAll('button, [role="button"]')).filter(visible).some((control) =>
           [control.getAttribute('aria-label'), control.getAttribute('title'), control.textContent]

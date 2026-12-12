@@ -69,6 +69,7 @@ async function main(): Promise<void> {
   await testDiscoveryVisibleOperationCard();
   await testSettingsTabPaths();
   testCurrentSettingsDomMapping();
+  await testCurrentMsnPanelCloseMapping();
   testOriginalRunAfterBrowserFormatter();
   await testOriginalRunAfterPredecessorDom();
   await testRunAfterToggleOrderingAndRerenderReacquisition();
@@ -1400,6 +1401,88 @@ function testCurrentSettingsDomMapping(): void {
   }
 }
 
+async function testCurrentMsnPanelCloseMapping(): Promise<void> {
+  const dom = new JSDOM(
+    `<html><body>
+      <section id="layout" class="msla-panel-layout msla-panel-border-selected">
+        <header>
+          <button id="msla-panel-header-close-nav" data-automation-id="msla-panel-header-close-nav" aria-label="Close">
+            <svg id="close-icon"><path id="close-path"></path></svg>
+          </button>
+        </header>
+        <div id="msla-node-details-panel-Get_current_weather">Get current weather</div>
+      </section>
+    </body></html>`,
+    { runScripts: 'outside-only', pretendToBeVisual: true }
+  );
+  const window = dom.window as any;
+  const { document, HTMLElement } = window;
+  const rect = (left: number, top: number, width: number, height: number) => ({
+    left,
+    top,
+    width,
+    height,
+    right: left + width,
+    bottom: top + height,
+  });
+  try {
+    Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', { configurable: true, value: () => undefined });
+    Object.defineProperty(HTMLElement.prototype, 'getBoundingClientRect', {
+      configurable: true,
+      value() {
+        return this.closest('#msla-panel-header-close-nav')
+          ? rect(450, 20, 24, 24)
+          : this.id === 'layout'
+            ? rect(0, 0, 480, 600)
+            : rect(0, 50, 480, 550);
+      },
+    });
+    Object.defineProperty(HTMLElement.prototype, 'getClientRects', {
+      configurable: true,
+      value() {
+        return [this.getBoundingClientRect()];
+      },
+    });
+    for (const dimension of ['offsetWidth', 'offsetHeight']) {
+      Object.defineProperty(HTMLElement.prototype, dimension, {
+        configurable: true,
+        get() {
+          const bounds = this.getBoundingClientRect();
+          return dimension === 'offsetWidth' ? bounds.width : bounds.height;
+        },
+      });
+    }
+    document.elementFromPoint = (x: number, y: number) =>
+      x >= 450 && x <= 474 && y >= 20 && y <= 44 ? document.getElementById('close-path') : document.getElementById('layout');
+    document.getElementById('msla-panel-header-close-nav').addEventListener('click', () => {
+      document.getElementById('layout')?.remove();
+    });
+    const sent: string[] = [];
+    const actions = new MsnDesignerCdpActions(
+      {
+        evaluate: async <T>(_contextId: number | undefined, expression: string) => window.eval(expression) as T,
+        send: async (method: string, params: Record<string, unknown> = {}) => {
+          if (method === 'Input.dispatchMouseEvent') {
+            sent.push(String(params.type));
+            if (params.type === 'mouseReleased') {
+              document
+                .elementFromPoint(Number(params.x), Number(params.y))
+                ?.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+            }
+          }
+          return {};
+        },
+      } as any,
+      1
+    );
+    await actions.closePanel('current MSN panel');
+    assert.strictEqual(document.getElementById('layout'), null);
+    assert.deepStrictEqual(sent, ['mouseMoved', 'mousePressed', 'mouseReleased']);
+  } finally {
+    dom.window.close();
+  }
+}
+
 function testProvenAdapterUsesUnmodifiedMsnHelper(): void {
   const adapter = getClass('ProvenDesignerCdpActions').getText(actionsSource);
   assert.ok(
@@ -2177,13 +2260,16 @@ function testNodeAndPanelParity(): void {
 
   const panel = getMethod('MsnDesignerCdpActions', 'closePanel');
   assert.match(panel, /document\.querySelectorAll\('\.msla-panel-layout\.msla-panel-border-selected'\)/);
-  assert.match(panel, /const panel = panels\.at\(-1\)\?\.panel/);
-  assert.match(panel, /panel\.querySelectorAll\('\[data-automation-id="msla-panel-header-close-nav"\], button\[aria-label="Close"\]'\)/);
-  assert.match(panel, /this\.waitUntil\(async \(\) => !\(await this\.hasDetailsPanel\(\)\), 15000/);
+  assert.match(panel, /nodePanels\.length !== 1/);
+  assert.match(panel, /#msla-panel-header-close-nav\[data-automation-id="msla-panel-header-close-nav"\]\[aria-label="Close"\]/);
+  assert.match(panel, /document\.elementFromPoint/);
+  assert.match(panel, /closeTarget\.panelId/);
+  assert.match(panel, /this\.hasDetailsPanel\(closeTarget\.panelId\)/);
   assert.match(panel, /setTimeout\(resolve, 750\)/);
   const hasPanel = getMethod('MsnDesignerCdpActions', 'hasDetailsPanel');
   assert.match(hasPanel, /\.msla-panel-layout\.msla-panel-border-selected/);
   assert.match(hasPanel, /\[id\^="msla-node-details-panel-"\]/);
+  assert.match(hasPanel, /panels\.some\(\(panel\) => panel\.id === expectedPanelId\)/);
   assert.doesNotMatch(hasPanel, /\.msla-panel-container/);
 }
 

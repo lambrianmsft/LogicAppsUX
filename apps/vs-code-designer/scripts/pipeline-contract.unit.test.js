@@ -220,6 +220,11 @@ testDiagnosticsStagingScriptHandlesDirectSuiteLayout({
 });
 testDiagnosticsStagingScriptHandlesDirectSuiteLayout({ privatePlatform: 'linux' });
 testDiagnosticsStagingScriptHandlesDirectSuiteLayout({ privatePlatform: 'win32' });
+testDiagnosticsStagingScriptHandlesDirectSuiteLayout({
+  privatePlatform: 'linux',
+  duplicateCancelRoot: true,
+  expectedPrivateFailure: 'Exactly one current workspace Cancel diagnostic invocation is required',
+});
 for (const privatePlatform of ['linux', 'win32']) {
   for (const omitCancelMetadata of ['invocation.json', 'wizard-handoff.json']) {
     testDiagnosticsStagingScriptHandlesDirectSuiteLayout({
@@ -3030,8 +3035,17 @@ function testDiagnosticsStagingScriptHandlesDirectSuiteLayout(options = {}) {
       diagnosticFixture: screenshotFixture,
     });
     fs.writeFileSync(path.join(workspaceSnapshotsRoot, 'index.md'), '# redacted workspace\n');
+    let cancelRoot;
     if (options.privatePlatform) {
-      const cancelRoot = path.join(sourcesDirectory, 'apps', 'vs-code-designer', '.vscode-test', 'workspace-cancel');
+      cancelRoot = path.join(
+        sourcesDirectory,
+        'apps',
+        'vs-code-designer',
+        '.vscode-test',
+        'evidence',
+        suiteId,
+        'workspace-cancel-unit-owned'
+      );
       fs.mkdirSync(path.join(cancelRoot, 'screenshots'), { recursive: true });
       fs.mkdirSync(path.join(cancelRoot, 'vscode-logs'));
       fs.writeFileSync(path.join(cancelRoot, 'code.log'), 'synthetic contract log, not real UI\n');
@@ -3101,6 +3115,9 @@ function testDiagnosticsStagingScriptHandlesDirectSuiteLayout(options = {}) {
           screenshots,
         })
       );
+      if (options.duplicateCancelRoot) {
+        fs.mkdirSync(path.join(path.dirname(cancelRoot), 'workspace-cancel-duplicate'));
+      }
     }
     const processEvidenceRoot = path.join(
       sourcesDirectory,
@@ -3198,7 +3215,7 @@ function testDiagnosticsStagingScriptHandlesDirectSuiteLayout(options = {}) {
       for (const name of ['invocation.json', 'wizard-handoff.json']) {
         assert.strictEqual(
           fs.readFileSync(path.join(diagnosticsRoot, 'workspace-cancel', name), 'utf8'),
-          fs.readFileSync(path.join(sourcesDirectory, 'apps', 'vs-code-designer', '.vscode-test', 'workspace-cancel', name), 'utf8'),
+          fs.readFileSync(path.join(cancelRoot, name), 'utf8'),
           'The existing original wizard/Code handoff must be staged byte-for-byte'
         );
       }
@@ -3324,8 +3341,14 @@ function testGenericEvidencePipelineContract() {
   const coreGuardStart = template.indexOf("if ('${{ parameters.suiteId }}' -eq 'createWorkspaceCoreMatrix')");
   const coreGuardEnd = template.indexOf("if ('${{ parameters.suiteId }}' -eq 'workspaceMultiRoot')", coreGuardStart);
   assert.ok(coreGuardStart >= 0 && coreGuardEnd > coreGuardStart);
+  const coreStaging = template.slice(coreGuardStart, coreGuardEnd);
+  assert.match(coreStaging, /Split-Path -Parent \$evidenceManifestSource/);
+  assert.match(coreStaging, /-Filter 'workspace-cancel-\*'/);
+  assert.match(coreStaging, /\$cancelRoots\.Count -eq 1/);
+  assert.match(coreStaging, /Workspace Cancel diagnostics root escapes the suite evidence directory/);
+  assert.doesNotMatch(coreStaging, /\.vscode-test\/workspace-cancel'/);
   assert.doesNotMatch(
-    template.slice(coreGuardStart, coreGuardEnd),
+    coreStaging,
     /workspaceMultiRoot/,
     'workspaceMultiRoot staging must not remain nested under createWorkspaceCoreMatrix'
   );
@@ -3412,7 +3435,7 @@ function testAllPlatformLaneEvidenceStagingFixtures() {
       });
 
       if (lane.suiteId === 'createWorkspaceCoreMatrix') {
-        const cancelRoot = path.join(extensionRoot, '.vscode-test', 'workspace-cancel');
+        const cancelRoot = path.join(extensionRoot, '.vscode-test', 'evidence', lane.suiteId, 'workspace-cancel-unit-lane');
         for (const name of ['invocation.json', 'wizard-handoff.json', 'final-result.json']) {
           fs.mkdirSync(cancelRoot, { recursive: true });
           fs.writeFileSync(path.join(cancelRoot, name), '{}\n');

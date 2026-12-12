@@ -1364,14 +1364,16 @@ export class MsnDesignerCdpActions {
     );
   }
 
-  async hasDetailsPanel(): Promise<boolean> {
+  async hasDetailsPanel(expectedPanelId?: string): Promise<boolean> {
     return this.cdp.evaluate<boolean>(
       this.contextId,
       `(() => {
         const isVisible = (element) => !!(element && (element.offsetWidth || element.offsetHeight || element.getClientRects().length));
         const selectedLayouts = Array.from(document.querySelectorAll('.msla-panel-layout.msla-panel-border-selected')).filter(isVisible);
-        return selectedLayouts.length === 1 &&
-          Array.from(selectedLayouts[0].querySelectorAll('[id^="msla-node-details-panel-"]')).filter(isVisible).length === 1;
+        if (selectedLayouts.length !== 1) return false;
+        const panels = Array.from(selectedLayouts[0].querySelectorAll('[id^="msla-node-details-panel-"]')).filter(isVisible);
+        const expectedPanelId = ${JSON.stringify(expectedPanelId)};
+        return expectedPanelId ? panels.some((panel) => panel.id === expectedPanelId) : panels.length === 1;
       })()`
     );
   }
@@ -1386,19 +1388,22 @@ export class MsnDesignerCdpActions {
       ok: boolean;
       reason?: string;
       point?: Point;
+      panelId?: string;
       candidates?: string[];
       panelText?: string;
+      hitTarget?: string;
     }>(
       this.contextId,
       `(() => {
         const normalize = (value) => (value || '').replace(/\\s+/g, ' ').trim();
         const isVisible = (element) => !!(element && (element.offsetWidth || element.offsetHeight || element.getClientRects().length));
-        const panels = Array.from(document.querySelectorAll('.msla-panel-layout.msla-panel-border-selected'))
+        const layouts = Array.from(document.querySelectorAll('.msla-panel-layout.msla-panel-border-selected'))
           .filter(isVisible)
-          .map((panel) => ({ panel, rect: panel.getBoundingClientRect() }))
-          .filter(({ rect }) => rect.width > 250 && rect.height > 200)
-          .sort((a, b) => a.rect.left - b.rect.left);
-        const panel = panels.at(-1)?.panel;
+          .filter((panel) => {
+            const rect = panel.getBoundingClientRect();
+            return rect.width > 250 && rect.height > 200;
+          });
+        const layout = layouts.length === 1 ? layouts[0] : undefined;
         const candidates = Array.from(document.querySelectorAll('[data-automation-id="msla-panel-header-close-nav"], button[aria-label="Close"]'))
           .filter(isVisible)
           .slice(0, 10)
@@ -1407,24 +1412,61 @@ export class MsnDesignerCdpActions {
             return normalize(element.getAttribute('data-automation-id') || element.getAttribute('aria-label') || element.textContent || '') +
               ' @ ' + Math.round(rect.left) + ',' + Math.round(rect.top);
           });
-        if (!(panel instanceof HTMLElement)) {
+        if (!(layout instanceof HTMLElement)) {
           return { ok: false, reason: 'Visible selected details panel layout not found', candidates, panelText: document.body?.innerText || '' };
         }
 
-        const closeButton = Array.from(panel.querySelectorAll('[data-automation-id="msla-panel-header-close-nav"], button[aria-label="Close"]'))
+        const nodePanels = Array.from(layout.querySelectorAll('[id^="msla-node-details-panel-"]')).filter(isVisible);
+        if (nodePanels.length !== 1) {
+          return {
+            ok: false,
+            reason: 'Visible selected details panel content was missing or ambiguous',
+            candidates,
+            panelText: normalize(layout.textContent).slice(0, 1000),
+          };
+        }
+        const closeButtons = Array.from(
+          layout.querySelectorAll(
+            '#msla-panel-header-close-nav[data-automation-id="msla-panel-header-close-nav"][aria-label="Close"]'
+          )
+        )
           .filter(isVisible)
-          .at(-1);
-        if (!(closeButton instanceof HTMLElement)) {
-          return { ok: false, reason: 'Details panel Close button not found', candidates, panelText: normalize(panel.textContent).slice(0, 1000) };
+          .filter((button) => !button.disabled && button.getAttribute('aria-disabled') !== 'true');
+        if (closeButtons.length !== 1) {
+          return {
+            ok: false,
+            reason: 'Exact details panel Close button was missing or ambiguous',
+            candidates,
+            panelText: normalize(layout.textContent).slice(0, 1000),
+          };
         }
 
+        const closeButton = closeButtons[0];
         closeButton.scrollIntoView({ block: 'center', inline: 'center' });
         const rect = closeButton.getBoundingClientRect();
+        const xs = [rect.left + rect.width / 2, rect.left + rect.width * 0.25, rect.left + rect.width * 0.75];
+        const ys = [rect.top + rect.height / 2, rect.top + rect.height * 0.25, rect.top + rect.height * 0.75];
+        let point;
+        let hit;
+        for (const y of ys) {
+          for (const x of xs) {
+            const candidate = document.elementFromPoint(x, y);
+            if (candidate && (candidate === closeButton || closeButton.contains(candidate))) {
+              point = { x, y };
+              hit = candidate;
+              break;
+            }
+          }
+          if (point) break;
+        }
         return {
-          ok: true,
-          point: { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 },
+          ok: !!point,
+          reason: point ? undefined : 'Exact details panel Close button was not hit-testable',
+          point,
+          panelId: nodePanels[0].id,
           candidates,
-          panelText: normalize(panel.textContent).slice(0, 1000),
+          panelText: normalize(layout.textContent).slice(0, 1000),
+          hitTarget: normalize(hit?.getAttribute?.('aria-label') || hit?.tagName || ''),
         };
       })()`
     );
@@ -1437,7 +1479,12 @@ export class MsnDesignerCdpActions {
     console.log(`[workspace-lifecycle] Closing ${description} details panel`);
     await clickPoint(this.cdp, closeTarget.point);
 
-    await this.waitUntil(async () => !(await this.hasDetailsPanel()), 15000, `${description} to close before adding another operation`);
+    assert.ok(closeTarget.panelId, `${description} must bind the exact current details panel before closing`);
+    await this.waitUntil(
+      async () => !(await this.hasDetailsPanel(closeTarget.panelId)),
+      15000,
+      `${description} to close before adding another operation`
+    );
     await new Promise((resolve) => setTimeout(resolve, 750));
   }
 
