@@ -46,6 +46,8 @@ import { logicAppPackageProcessing, unzipLogicAppPackageIntoWorkspace } from '..
 import { addCustomCodeDotNetVersionSetting, getLocalSettingsProjectConfig } from '../../../utils/appSettings/localSettings';
 import { ensureLocalSettingsFile } from '../../../projectConsistency/projectFilesConsistency';
 import { createDataMapProject, dataMapperV3ViewType, forgetDataMapToOpen, rememberDataMapToOpen } from '../../../utils/mapper';
+import { updateFuncIgnore } from '../../../utils/codeless/common';
+import { isLogicAppProject } from '../../../utils/verifyIsProject';
 
 export async function createRulesFiles(context: IFunctionWizardContext): Promise<void> {
   if (context.projectType === ProjectType.rulesEngine) {
@@ -467,18 +469,20 @@ export async function addProjectsToWorkspace(
   );
 }
 
-const snapshotLocalSettings = async (projectPath: string): Promise<() => Promise<void>> => {
-  const settingsPath = path.join(projectPath, localSettingsFileName);
+const snapshotFile = async (filePath: string): Promise<() => Promise<void>> => {
   try {
-    const original = await fse.readFile(settingsPath);
-    return () => fse.writeFile(settingsPath, original);
+    const original = await fse.readFile(filePath);
+    return () => fse.writeFile(filePath, original);
   } catch (error) {
     if (error instanceof Error && 'code' in error && error.code === 'ENOENT') {
-      return () => fse.remove(settingsPath);
+      return () => fse.remove(filePath);
     }
     throw error;
   }
 };
+
+const snapshotLocalSettings = async (projectPath: string): Promise<() => Promise<void>> =>
+  snapshotFile(path.join(projectPath, localSettingsFileName));
 
 const createSelectedProjectsWorkspace = async (
   context: IActionContext,
@@ -496,7 +500,10 @@ const createSelectedProjectsWorkspace = async (
   ];
   const createdDirectories: string[] = [];
   let restoreLocalSettings: (() => Promise<void>) | undefined;
+  let restoreFuncIgnore: (() => Promise<void>) | undefined;
   let dataMapUri: vscode.Uri | undefined;
+  const excludeNestedLogicAppFromParent =
+    !!currentWorkspace && normalized.selectedProjects.logicApp && (await isLogicAppProject(workspaceFolder));
   try {
     if (currentWorkspace) {
       const workspaceFolders = vscode.workspace.workspaceFolders ?? [];
@@ -607,6 +614,11 @@ const createSelectedProjectsWorkspace = async (
 
     if (currentWorkspace) {
       currentWorkspace.assertCurrentWorkspace();
+      if (excludeNestedLogicAppFromParent) {
+        // Prevent the parent Functions host from indexing the nested Logic App as part of its own project.
+        restoreFuncIgnore = await snapshotFile(path.join(workspaceFolder, funcIgnoreFileName));
+        await updateFuncIgnore(workspaceFolder, [`${normalized.logicAppFolderName}/`]);
+      }
       // VS Code promotes an open folder to a multi-root workspace and migrates its window settings.
       // It writes paths relative to the workspace file for an existing multi-root workspace.
       if (
@@ -624,6 +636,7 @@ const createSelectedProjectsWorkspace = async (
   } catch (error) {
     const rollback = await Promise.allSettled([
       ...(restoreLocalSettings ? [restoreLocalSettings()] : []),
+      ...(restoreFuncIgnore ? [restoreFuncIgnore()] : []),
       ...createdDirectories.map((directory) => fse.remove(directory)),
     ]);
     const rollbackErrors = rollback.filter((result) => result.status === 'rejected').map((result) => result.reason);

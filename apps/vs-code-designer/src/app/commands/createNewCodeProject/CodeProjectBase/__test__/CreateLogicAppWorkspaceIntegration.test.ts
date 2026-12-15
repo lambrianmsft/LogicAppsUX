@@ -264,6 +264,7 @@ describe('createLogicAppWorkspace - Integration Tests', () => {
         });
         expect(await fse.pathExists(path.join(clickedRoot, 'Orders', 'host.json'))).toBe(true);
         expect(await fse.pathExists(path.join(path.dirname(workspaceFile.fsPath), 'Orders'))).toBe(false);
+        expect(await fse.pathExists(path.join(clickedRoot, '.funcignore'))).toBe(false);
 
         Object.assign(vscode.workspace, { workspaceFolders: workspaceFolders.slice(0, 1) });
         await expect(
@@ -277,6 +278,47 @@ describe('createLogicAppWorkspace - Integration Tests', () => {
         ).rejects.toThrow('The current workspace changed');
       } finally {
         Object.assign(vscode.workspace, { workspaceFile: undefined, workspaceFolders: [] });
+      }
+    });
+
+    it.each([true, false])('updates the parent Logic App .funcignore when adding a nested Logic App, success=%s', async (updated) => {
+      const parentOptions = {
+        ...makeOptions({ logicApp: true, customCode: false, dataMap: false }),
+        workspaceName: 'ParentWorkspace',
+        logicAppName: 'ParentApp',
+        workflowName: 'ParentWorkflow',
+      };
+      await createLogicAppWorkspace(mockContext, parentOptions, false);
+      const parentPath = getLogicAppFolderPath(parentOptions.workspaceName, parentOptions.logicAppName);
+      const funcIgnorePath = path.join(parentPath, '.funcignore');
+      const originalFuncIgnore = await fse.readFile(funcIgnorePath, 'utf8');
+      const workspaceFolders = [
+        {
+          uri: { ...vscode.Uri.file(parentPath), scheme: 'file' },
+          name: parentOptions.logicAppName,
+          index: 0,
+        },
+      ];
+      Object.assign(vscode.workspace, { workspaceFolders });
+      vi.mocked(vscode.workspace.updateWorkspaceFolders).mockReturnValueOnce(updated);
+      const childOptions = {
+        ...makeOptions({ logicApp: true, customCode: false, dataMap: false }),
+        logicAppName: 'multiroot-second',
+        workflowName: 'ChildWorkflow',
+      };
+      try {
+        const creation = CreateLogicAppWorkspaceModule.addProjectsToWorkspace(mockContext, childOptions, parentPath);
+        if (updated) {
+          await creation;
+          expect((await fse.readFile(funcIgnorePath, 'utf8')).split(/\r?\n/)).toContain('multiroot-second/');
+          expect(await fse.pathExists(path.join(parentPath, 'multiroot-second', 'host.json'))).toBe(true);
+        } else {
+          await expect(creation).rejects.toThrow('Could not add the new project folders');
+          expect(await fse.readFile(funcIgnorePath, 'utf8')).toBe(originalFuncIgnore);
+          expect(await fse.pathExists(path.join(parentPath, 'multiroot-second'))).toBe(false);
+        }
+      } finally {
+        Object.assign(vscode.workspace, { workspaceFolders: [] });
       }
     });
 
