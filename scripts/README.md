@@ -50,10 +50,13 @@ write or admin access. It does not bypass the PR-author approval policy.
 Automatic validation also supports PRs targeting other repository branches.
 Neither path checks out the PR head or executes fork code.
 
-Diffs use an immutable base/head comparison. Oversized diffs use partial file
-patches from the same comparison, not a fresh mutable PR file listing. GitHub's
-first-page file limit and the workflow's line/byte limits mean the model sees
-only a sample, not a full code review.
+Changed-file evidence uses an immutable base/head comparison, not a fresh
+mutable PR file listing. The workflow sorts files deterministically, lists test
+files and the changed-file manifest before bounded test and non-test patch
+samples, and applies per-path, per-patch, total-line and total-byte limits.
+GitHub exposes at most 300 files on the comparison's first page; the evidence
+marks larger manifests incomplete so the model does not treat sampled absence as
+proof that tests are missing.
 
 The publisher rechecks the artifact's snapshot, live metadata, permissions and
 approval before writing comments or labels. Stale results fail. GitHub does not

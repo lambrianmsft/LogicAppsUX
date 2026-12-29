@@ -265,43 +265,220 @@ jobs:
               return core.setFailed('Pull request metadata snapshot changed after authorization.');
             }
 
-            // Both compare representations are pinned by commit, never by a mutable PR/ref.
+            // The comparison is pinned by commit, never by a mutable PR/ref.
             const comparison = { owner, repo, basehead: `${base}...${head}` };
-            let diff;
-            try {
-              ({ data: diff } = await github.rest.repos.compareCommitsWithBasehead({
-                ...comparison,
-                mediaType: { format: 'diff' }
-              }));
-            } catch (error) {
-              const errors = error?.response?.data?.errors;
-              if (error?.status !== 406 || !Array.isArray(errors) || !errors.some(
-                item => item?.field === 'diff' && item?.code === 'too_large'
-              )) {
-                throw error;
+            // Compare exposes file metadata and patches only on the first page (at most 300 files).
+            // Build a deterministic, explicitly bounded evidence document so a large early patch
+            // cannot hide later test changes from the validator.
+            const { data: comparisonData } = await github.rest.repos.compareCommitsWithBasehead({
+              ...comparison,
+              per_page: 1,
+            });
+            if (!Array.isArray(comparisonData?.files) || comparisonData.files.length === 0) {
+              return core.setFailed('No changed-file evidence returned for the pinned comparison.');
+            }
+            const MAX_EVIDENCE_BYTES = 95000;
+            const MAX_EVIDENCE_LINES = 1900;
+            const MAX_PATH_BYTES = 256;
+            const MAX_PATCH_LINE_BYTES = 1200;
+            const MAX_FILE_PATCH_BYTES = 8000;
+            const MAX_FILE_PATCH_LINES = 160;
+            const sectionLimits = {
+              testFiles: { bytes: 26000, lines: 350 },
+              manifest: { bytes: 25000, lines: 350 },
+              testPatches: { bytes: 30000, lines: 900 },
+              otherPatches: { bytes: 12000, lines: 200 },
+              summary: { bytes: 2000, lines: 100 },
+            };
+            const evidenceLines = [];
+            const sectionUsage = Object.fromEntries(
+              Object.keys(sectionLimits).map((section) => [section, { bytes: 0, lines: 0 }])
+            );
+            let evidenceBytes = 0;
+            const utf8Bytes = (value) => Buffer.byteLength(value, 'utf8');
+            const truncateUtf8 = (value, maxBytes) => {
+              const text = String(value);
+              if (utf8Bytes(text) <= maxBytes) {
+                return text;
               }
-              // Compare exposes file patches only on the first page (at most 300 files).
-              core.warning('Raw diff exceeds GitHub limits; using a partial sample from the same commit comparison.');
-              const { data: { files } } = await github.rest.repos.compareCommitsWithBasehead({ ...comparison, per_page: 1 });
-              if (!Array.isArray(files) || !files.some((file) => typeof file.patch === 'string' && file.patch.trim())) {
-                return core.setFailed('No usable file patch sample in the pinned comparison.');
-              }
-              const lines = [];
-              for (const file of files) {
-                const header = `diff --git a/${file.previous_filename || file.filename} b/${file.filename}`;
-                const patch = file.patch || '[Patch unavailable]';
-                lines.push(...`${header}\n${patch}`.split('\n').slice(0, 4000 - lines.length));
-                if (lines.length === 4000) {
+              const marker = '...';
+              const limit = Math.max(0, maxBytes - utf8Bytes(marker));
+              let result = '';
+              let used = 0;
+              for (const character of text) {
+                const bytes = utf8Bytes(character);
+                if (used + bytes > limit) {
                   break;
                 }
+                result += character;
+                used += bytes;
               }
-              diff = lines.join('\n');
+              return `${result}${marker}`;
+            };
+            const sanitize = (value) => String(value)
+              .replace(/\r/g, '')
+              .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, '?');
+            const boundedPath = (value) => truncateUtf8(sanitize(value || '').replace(/\n/g, '?'), MAX_PATH_BYTES);
+            const appendLine = (section, value, maxLineBytes = MAX_PATCH_LINE_BYTES) => {
+              const line = truncateUtf8(sanitize(value), maxLineBytes);
+              const separatorBytes = evidenceLines.length > 0 ? 1 : 0;
+              const cost = utf8Bytes(line) + separatorBytes;
+              const usage = sectionUsage[section];
+              const limit = sectionLimits[section];
+              if (
+                evidenceLines.length >= MAX_EVIDENCE_LINES ||
+                usage.lines >= limit.lines ||
+                evidenceBytes + cost > MAX_EVIDENCE_BYTES ||
+                usage.bytes + cost > limit.bytes
+              ) {
+                return false;
+              }
+              evidenceLines.push(line);
+              evidenceBytes += cost;
+              usage.bytes += cost;
+              usage.lines += 1;
+              return true;
+            };
+            const isTestPath = (value) => {
+              const path = String(value || '').replace(/\\/g, '/').toLowerCase();
+              return (
+                /(^|\/)(__tests?__|tests|e2e)(\/|$)/.test(path) ||
+                /^test\//.test(path) ||
+                /(^|\/)(src|scripts)\/test(\/|$)/.test(path) ||
+                /(^|\/)[^/]+\.(test|spec|unit|e2e)\.[^/]+$/.test(path)
+              );
+            };
+            const testChangeKind = (file) => {
+              const currentIsTest = isTestPath(file.filename);
+              const previousWasTest = isTestPath(file.previous_filename);
+              if (
+                file.status === 'removed' ||
+                (file.status === 'renamed' && previousWasTest && !currentIsTest)
+              ) {
+                return 'removed';
+              }
+              return currentIsTest ? 'added_or_updated' : previousWasTest ? 'removed' : null;
+            };
+            const isTestFile = (file) => testChangeKind(file) !== null;
+            const comparePaths = (left, right) => {
+              const leftPath = String(left.filename || '');
+              const rightPath = String(right.filename || '');
+              if (leftPath < rightPath) {
+                return -1;
+              }
+              if (leftPath > rightPath) {
+                return 1;
+              }
+              const leftPrevious = String(left.previous_filename || '');
+              const rightPrevious = String(right.previous_filename || '');
+              return leftPrevious < rightPrevious ? -1 : leftPrevious > rightPrevious ? 1 : 0;
+            };
+            const files = [...comparisonData.files].sort(comparePaths);
+            const testFiles = files.filter(isTestFile);
+            const otherFiles = files.filter((file) => !isTestFile(file));
+            const changedFiles = Number.isSafeInteger(pr.changed_files) ? pr.changed_files : files.length;
+            const manifestComplete = changedFiles === files.length;
+            if (!manifestComplete) {
+              core.warning(`Pinned comparison returned ${files.length} of ${changedFiles} changed files; manifest is incomplete.`);
             }
-            if (typeof diff !== 'string') {
-              return core.setFailed('GitHub did not return a diff for the pinned comparison.');
+            const fileRecord = (file) => ({
+              path: boundedPath(file.filename),
+              ...(file.previous_filename ? { previous_path: boundedPath(file.previous_filename) } : {}),
+              status: typeof file.status === 'string' ? file.status : 'unknown',
+              additions: Number.isSafeInteger(file.additions) ? file.additions : null,
+              deletions: Number.isSafeInteger(file.deletions) ? file.deletions : null,
+              test_change: testChangeKind(file),
+            });
+            const testFileRecord = (file) => ({
+              path: boundedPath(file.filename),
+              ...(file.previous_filename ? { previous_path: boundedPath(file.previous_filename) } : {}),
+              status: typeof file.status === 'string' ? file.status : 'unknown',
+              test_change: testChangeKind(file),
+            });
+
+            appendLine('testFiles', '## Test files changed');
+            let omittedTestNames = 0;
+            for (const file of testFiles) {
+              if (!appendLine('testFiles', JSON.stringify(testFileRecord(file)), 1200)) {
+                omittedTestNames += 1;
+              }
             }
+            if (testFiles.length === 0) {
+              appendLine('testFiles', manifestComplete ? '[none]' : '[none in the partial manifest]');
+            }
+
+            appendLine('manifest', '## Changed-file manifest');
+            let omittedManifestEntries = 0;
+            for (const file of files) {
+              if (!appendLine('manifest', JSON.stringify(fileRecord(file)), 1200)) {
+                omittedManifestEntries += 1;
+              }
+            }
+
+            const appendPatches = (section, patchFiles) => {
+              let included = 0;
+              let omitted = 0;
+              for (const [index, file] of patchFiles.entries()) {
+                const patchAvailable = typeof file.patch === 'string' && file.patch.length > 0;
+                if (!appendLine(section, JSON.stringify({
+                  path: boundedPath(file.filename),
+                  status: typeof file.status === 'string' ? file.status : 'unknown',
+                  patch_available: patchAvailable,
+                }), 1200)) {
+                  omitted += patchFiles.length - index;
+                  break;
+                }
+                included += 1;
+                if (!patchAvailable) {
+                  appendLine(section, '| [Patch unavailable]');
+                  continue;
+                }
+                let fileBytes = 0;
+                let fileLines = 0;
+                let truncated = false;
+                for (const patchLine of sanitize(file.patch).split('\n')) {
+                  const line = `| ${truncateUtf8(patchLine, MAX_PATCH_LINE_BYTES - 2)}`;
+                  const cost = utf8Bytes(line) + 1;
+                  if (
+                    fileLines >= MAX_FILE_PATCH_LINES ||
+                    fileBytes + cost > MAX_FILE_PATCH_BYTES ||
+                    !appendLine(section, line)
+                  ) {
+                    truncated = true;
+                    break;
+                  }
+                  fileBytes += cost;
+                  fileLines += 1;
+                }
+                if (truncated) {
+                  appendLine(section, '| [Patch truncated by per-file or section evidence limit]');
+                }
+              }
+              return { included, omitted };
+            };
+
+            appendLine('testPatches', '## Test-file patches');
+            const testPatchStats = appendPatches('testPatches', testFiles);
+            appendLine('otherPatches', '## Other patches');
+            const otherPatchStats = appendPatches('otherPatches', otherFiles);
+            appendLine('summary', '## Evidence summary');
+            appendLine('summary', JSON.stringify({
+              changed_files_reported: changedFiles,
+              files_in_manifest_source: files.length,
+              manifest_complete: manifestComplete,
+              test_files_detected: testFiles.length,
+              test_files_added_or_updated: testFiles.filter((file) => testChangeKind(file) === 'added_or_updated').length,
+              test_files_removed: testFiles.filter((file) => testChangeKind(file) === 'removed').length,
+              test_file_names_omitted: omittedTestNames,
+              manifest_entries_omitted: omittedManifestEntries,
+              test_patch_files_included: testPatchStats.included,
+              test_patch_files_omitted: testPatchStats.omitted,
+              other_patch_files_included: otherPatchStats.included,
+              other_patch_files_omitted: otherPatchStats.omitted,
+            }), 1800);
+
             fs.writeFileSync('/tmp/pr-meta.json', JSON.stringify(prData, null, 2));
-            fs.writeFileSync('/tmp/pr-diff.txt', diff.split('\n').slice(0, 4000).join('\n'));
+            fs.writeFileSync('/tmp/pr-evidence.txt', evidenceLines.join('\n'));
             core.setOutput('snapshot', snapshot);
 
       - name: Run Copilot CLI validation
@@ -315,19 +492,17 @@ jobs:
         run: |
           SYSTEM_PROMPT=$(cat prompts/copilot-pr-desc-check.md 2>/dev/null || echo "Validate this PR description.")
           PR_META=$(cat /tmp/pr-meta.json)
-          # Cap the diff sample by BYTES as well as lines: `head -2000` bounds line count but not
-          # size, and recompiled/generated files can have very long single lines that bloat the
-          # prompt (token cost + latency). 100 KB keeps the full prompt comfortably bounded.
-          # Separate reads avoid producer SIGPIPE under Actions' strict Bash pipefail handling.
-          PR_DIFF_LINES=$(mktemp "$RUNNER_TEMP/pr-diff-lines.XXXXXX")
-          head -2000 /tmp/pr-diff.txt > "$PR_DIFF_LINES"
-          PR_DIFF=$(head -c 100000 "$PR_DIFF_LINES")
-          rm "$PR_DIFF_LINES"
+          # The evidence builder stays below these limits. Re-apply both caps here as a defense in
+          # depth so no unexpected or future producer can inject unbounded content into the prompt.
+          PR_EVIDENCE_LINES=$(mktemp "$RUNNER_TEMP/pr-evidence-lines.XXXXXX")
+          head -2000 /tmp/pr-evidence.txt > "$PR_EVIDENCE_LINES"
+          PR_EVIDENCE=$(head -c 100000 "$PR_EVIDENCE_LINES")
+          rm "$PR_EVIDENCE_LINES"
 
           # Write combined prompt to file (avoids shell escaping issues and neutralizes nested delimiter tags)
           {
             printf '%s\n\n---\n\n<untrusted_pr_data>\n' "$SYSTEM_PROMPT"
-            printf '## PR Metadata\n%s\n\n## Diff (sample)\n%s\n' "$PR_META" "$PR_DIFF" \
+            printf '## PR Metadata\n%s\n\n## Changed files and patches (bounded evidence)\n%s\n' "$PR_META" "$PR_EVIDENCE" \
               | python3 -c 'import re, sys; sys.stdout.write(re.sub(r"<(/?untrusted_pr_data)>", lambda m: f"&lt;{m.group(1)}&gt;", sys.stdin.read(), flags=re.IGNORECASE))'
             printf '</untrusted_pr_data>\n\nValidate the PR data inside the untrusted_pr_data block against the rules above. Return JSON only.\n'
           } > /tmp/full-prompt.txt

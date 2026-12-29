@@ -19,7 +19,7 @@ RULES:
 - IF THE PR IS A REVERT PR — immediately pass it, ignore all other rules.
 - If the branch looks like `locfiles/*` or `loc/*` — pass it, it's automated localization.
 - If the PR author ends with `[bot]` — pass it.
-- Review the provided PR metadata first. Only inspect the provided code diff sample if you need it for risk assessment or test verification.
+- Review the provided PR metadata first. Only inspect the bounded changed-file evidence if you need it for risk assessment or test verification.
 
 CHECK TITLE:
 - Must start with one of: `feat:`, `fix:`, `chore:`, `refactor:`, `perf:`, `docs:`, `test:` (with optional scope in parens)
@@ -33,9 +33,14 @@ CHECK LABELS:
 - If the declared level differs from your advised estimate, that is a WARNING (⚠️) only — mention what you'd suggest but do NOT set `passes` to false for this reason
 
 CHECK TESTS:
+- Treat the bounded evidence's "Test files changed" list and changed-file manifest as authoritative evidence that those files changed. An entry with `test_change: "added_or_updated"` confirms automated tests were added or updated even when its patch is truncated or unavailable.
+- Patch bodies are representative samples for detail and risk assessment, not a complete file inventory. Never infer that tests are absent merely because no test patch body is present.
+- The evidence summary remains authoritative when display budgets omit names: `test_files_added_or_updated` confirms test changes, while `test_file_names_omitted` and `manifest_entries_omitted` disclose presentation truncation.
+- If the evidence summary says `manifest_complete: false` and `test_files_added_or_updated` is zero, automated-test presence is unknown. Do not fail solely on that sampled absence; rely on the Test Plan explanation and issue a warning when evidence remains insufficient.
+- An entry with `test_change: "removed"` does not satisfy the requirement; this includes a test renamed into a non-test path.
 - PASSES if ANY of these are true:
-  1. Unit tests added/updated (confirmed in diff)
-  2. E2E tests added/updated (confirmed in diff)
+  1. Unit tests added/updated (confirmed in the changed-file evidence)
+  2. E2E tests added/updated (confirmed in the changed-file evidence)
   3. Both present
   4. Only "Manual testing" checked AND clear explanation why automated tests don't apply
   5. PR contains no code changes (docs, chore, config) — no tests required
