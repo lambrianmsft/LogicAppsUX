@@ -306,6 +306,7 @@ test('gather evidence is deterministic regardless of comparison file ordering', 
     file('src/test/beta.test.ts', '+beta'),
     { ...file('src/alpha.ts', '+alpha'), previous_filename: 'src/old-alpha.ts', status: 'renamed' },
     file('e2e/gamma.spec.ts', '+gamma'),
+    file('libs/data-mapper-v3/test/native/run.cjs', '+runner'),
     file('.squad/agents/test/charter.md', '+documentation'),
   ];
   const first = fixture({
@@ -321,6 +322,7 @@ test('gather evidence is deterministic regardless of comparison file ordering', 
   const evidence = first.state.writes.get('/tmp/pr-evidence.txt');
   assert.equal(evidence, second.state.writes.get('/tmp/pr-evidence.txt'));
   const testNames = evidence.split('## Test files changed\n')[1].split('\n## Changed-file manifest')[0];
+  assert.ok(testNames.includes('libs/data-mapper-v3/test/native/run.cjs'));
   assert.ok(!testNames.includes('.squad/agents/test/charter.md'));
 });
 
@@ -341,6 +343,19 @@ test('renaming a test into production code is evidence of test removal, not adde
   assert.ok(!evidence.includes('"test_change":"added_or_updated"'));
   assert.ok(evidence.includes('"test_files_added_or_updated":0'));
   assert.ok(evidence.includes('"test_files_removed":1'));
+});
+
+test('removing production code is not classified as a removed test', async () => {
+  const removed = { ...file('src/feature.ts', null), status: 'removed', deletions: 10 };
+  const { run, state } = fixture({
+    comparePage: { files: [removed] },
+    livePr: { ...pr, changed_files: 1 },
+  });
+  await run();
+  const evidence = state.writes.get('/tmp/pr-evidence.txt');
+  const testNames = evidence.split('## Test files changed\n')[1].split('\n## Changed-file manifest')[0];
+  assert.equal(testNames, '[none]');
+  assert.ok(evidence.includes('"test_files_removed":0'));
 });
 
 test('gather bounds adversarial paths and patches while reporting incomplete manifests', async () => {

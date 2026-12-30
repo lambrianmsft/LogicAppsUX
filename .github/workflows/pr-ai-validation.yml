@@ -341,20 +341,19 @@ jobs:
             };
             const isTestPath = (value) => {
               const path = String(value || '').replace(/\\/g, '/').toLowerCase();
+              if (/^\.squad\/agents\/test(\/|$)/.test(path)) {
+                return false;
+              }
               return (
-                /(^|\/)(__tests?__|tests|e2e)(\/|$)/.test(path) ||
-                /^test\//.test(path) ||
-                /(^|\/)(src|scripts)\/test(\/|$)/.test(path) ||
+                /(^|\/)(__tests?__|tests?|e2e)(\/|$)/.test(path) ||
                 /(^|\/)[^/]+\.(test|spec|unit|e2e)\.[^/]+$/.test(path)
               );
             };
             const testChangeKind = (file) => {
               const currentIsTest = isTestPath(file.filename);
               const previousWasTest = isTestPath(file.previous_filename);
-              if (
-                file.status === 'removed' ||
-                (file.status === 'renamed' && previousWasTest && !currentIsTest)
-              ) {
+              if ((file.status === 'removed' && (currentIsTest || previousWasTest)) ||
+                  (file.status === 'renamed' && previousWasTest && !currentIsTest)) {
                 return 'removed';
               }
               return currentIsTest ? 'added_or_updated' : previousWasTest ? 'removed' : null;
