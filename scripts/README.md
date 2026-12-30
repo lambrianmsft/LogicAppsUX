@@ -56,9 +56,10 @@ either tree is truncated or its count disagrees with the live PR, and uses the
 comparison's first-page file data only for bounded patch samples. It sorts files
 deterministically, lists qualifying executable test changes and the complete
 manifest before patches, distinguishes removals, support artifacts and
-content-identical renames, and applies per-path, per-patch, total-line and
-total-byte limits. If the complete manifest cannot fit those limits, validation
-fails instead of treating sampled absence as evidence.
+content-identical renames, and retains Git mode/type so symlinks, gitlinks and
+mode-only changes cannot count as executable tests. It applies per-path,
+per-patch, total-line and total-byte limits. If the complete manifest cannot fit
+those limits, validation fails instead of treating sampled absence as evidence.
 
 The publisher rechecks the artifact's snapshot, live metadata, permissions and
 approval before writing comments or labels. Stale results fail. GitHub does not

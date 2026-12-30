@@ -34,8 +34,8 @@ CHECK LABELS:
 
 CHECK TESTS:
 - Treat the bounded evidence's complete changed-file manifest as authoritative. The workflow fails before validation if immutable base/head trees cannot prove the full inventory.
-- Only `test_change: "added_or_updated"` confirms automated tests. It means an executable `*.test.*`, `*.spec.*`, `*.unit.*`, or `*.e2e.*` JavaScript/TypeScript source was added or its blob content materially changed.
-- `test_change: "removed"`, `"renamed_only"`, `"metadata_only"`, or `"support_only"` is non-affirmative. Fixtures, snapshots, configuration, docs, support helpers, and content-identical test renames do not satisfy the automated-test requirement.
+- Only `test_change: "added_or_updated"` confirms automated tests. It means an executable `*.test.*`, `*.spec.*`, `*.unit.*`, or `*.e2e.*` JavaScript/TypeScript source was added or its regular `100644`/`100755` blob content materially changed.
+- `test_change: "removed"`, `"renamed_only"`, `"metadata_only"`, `"support_only"`, or `"special_entry"` is non-affirmative. Fixtures, snapshots, configuration, docs, support helpers, content-identical test renames, mode-only changes, symlinks, and gitlinks do not satisfy the automated-test requirement.
 - Patch bodies are representative samples for detail and risk assessment, not a complete file inventory. Never infer that tests are absent merely because no test patch body is present.
 - The evidence summary remains authoritative when the prioritized test-name display omits entries: `test_files_added_or_updated` confirms qualifying test changes, and `manifest_complete: true` confirms the full inventory was evaluated.
 - PASSES if ANY of these are true:

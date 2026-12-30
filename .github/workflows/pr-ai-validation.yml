@@ -379,6 +379,10 @@ jobs:
               }
               return /(^|\/)[^/]+\.(test|spec|unit|e2e)\.(js|jsx|ts|tsx|mjs|cjs)$/.test(path);
             };
+            const isRegularBlob = (mode, type) =>
+              type === 'blob' && (mode === '100644' || mode === '100755');
+            const isSpecialEntry = (mode, type) =>
+              typeof mode === 'string' && typeof type === 'string' && !isRegularBlob(mode, type);
             const isTestSupportPath = (value) => {
               const path = normalizedPath(value);
               return isTestAreaPath(path) ||
@@ -386,8 +390,16 @@ jobs:
                 /\.(test|spec|unit|e2e)\.[^/]+\.snap$/.test(path);
             };
             const testChangeKind = (file) => {
-              const currentIsTest = isExecutableTestPath(file.filename);
-              const previousWasTest = isExecutableTestPath(file.previous_filename);
+              const currentLooksExecutable = isExecutableTestPath(file.filename);
+              const previousLookedExecutable = isExecutableTestPath(file.previous_filename);
+              if (
+                (currentLooksExecutable && isSpecialEntry(file.mode, file.type)) ||
+                (previousLookedExecutable && isSpecialEntry(file.previous_mode, file.previous_type))
+              ) {
+                return 'special_entry';
+              }
+              const currentIsTest = currentLooksExecutable && isRegularBlob(file.mode, file.type);
+              const previousWasTest = previousLookedExecutable && isRegularBlob(file.previous_mode, file.previous_type);
               if (file.status === 'removed' && (currentIsTest || previousWasTest)) {
                 return 'removed';
               }
@@ -440,6 +452,10 @@ jobs:
                   filename: path,
                   status: 'modified',
                   content_changed: baseEntry.sha !== headEntry.sha,
+                  mode: headEntry.mode,
+                  type: headEntry.type,
+                  previous_mode: baseEntry.mode,
+                  previous_type: baseEntry.type,
                 });
               }
             }
@@ -462,6 +478,10 @@ jobs:
                   previous_filename: previous.path,
                   status: 'renamed',
                   content_changed: previous.sha !== current.sha,
+                  mode: current.mode,
+                  type: current.type,
+                  previous_mode: previous.mode,
+                  previous_type: previous.type,
                 });
                 removedByPath.delete(previous.path);
                 addedByPath.delete(current.path);
@@ -488,14 +508,30 @@ jobs:
                   previous_filename: previous.path,
                   status: 'renamed',
                   content_changed: false,
+                  mode: entry.mode,
+                  type: entry.type,
+                  previous_mode: previous.mode,
+                  previous_type: previous.type,
                 });
               } else {
-                files.push({ filename: entry.path, status: 'added', content_changed: true });
+                files.push({
+                  filename: entry.path,
+                  status: 'added',
+                  content_changed: true,
+                  mode: entry.mode,
+                  type: entry.type,
+                });
               }
             }
             for (const matches of removedByFingerprint.values()) {
               for (const entry of matches) {
-                files.push({ filename: entry.path, status: 'removed', content_changed: true });
+                files.push({
+                  filename: entry.path,
+                  status: 'removed',
+                  content_changed: true,
+                  previous_mode: entry.mode,
+                  previous_type: entry.type,
+                });
               }
             }
             files.sort(comparePaths);
@@ -506,6 +542,24 @@ jobs:
             }
             const patchFiles = [...comparisonData.files].sort(comparePaths);
             const testFiles = files.filter(isTestFile);
+            const entryMetadata = (file) => {
+              const hasCurrent = typeof file.mode === 'string' && typeof file.type === 'string';
+              const hasPrevious = typeof file.previous_mode === 'string' && typeof file.previous_type === 'string';
+              const changed =
+                hasCurrent && hasPrevious &&
+                (file.mode !== file.previous_mode || file.type !== file.previous_type);
+              const special =
+                isSpecialEntry(file.mode, file.type) ||
+                isSpecialEntry(file.previous_mode, file.previous_type);
+              return changed || special
+                ? {
+                    ...(file.mode ? { mode: file.mode } : {}),
+                    ...(file.type ? { type: file.type } : {}),
+                    ...(file.previous_mode ? { previous_mode: file.previous_mode } : {}),
+                    ...(file.previous_type ? { previous_type: file.previous_type } : {}),
+                  }
+                : {};
+            };
             const fileRecord = (file) => {
               const testChange = testChangeKind(file);
               return {
@@ -513,6 +567,7 @@ jobs:
                 ...(file.previous_filename ? { previous_path: boundedPath(file.previous_filename) } : {}),
                 status: typeof file.status === 'string' ? file.status : 'unknown',
                 ...(file.content_changed === false ? { content_changed: false } : {}),
+                ...entryMetadata(file),
                 ...(testChange ? { test_change: testChange } : {}),
               };
             };
@@ -521,6 +576,7 @@ jobs:
               ...(file.previous_filename ? { previous_path: boundedPath(file.previous_filename) } : {}),
               status: typeof file.status === 'string' ? file.status : 'unknown',
               content_changed: file.content_changed === true,
+              ...entryMetadata(file),
               test_change: testChangeKind(file),
             });
 
@@ -618,6 +674,7 @@ jobs:
               test_files_removed: testFiles.filter((file) => testChangeKind(file) === 'removed').length,
               test_files_renamed_only: testFiles.filter((file) => testChangeKind(file) === 'renamed_only').length,
               test_support_files_changed: testFiles.filter((file) => testChangeKind(file) === 'support_only').length,
+              test_special_entries_changed: testFiles.filter((file) => testChangeKind(file) === 'special_entry').length,
               test_file_names_omitted: omittedTestNames,
               manifest_entries_omitted: omittedManifestEntries,
               test_patch_files_included: testPatchStats.included,
