@@ -390,8 +390,12 @@ jobs:
                 /\.(test|spec|unit|e2e)\.[^/]+\.snap$/.test(path);
             };
             const testChangeKind = (file) => {
-              const currentLooksExecutable = isExecutableTestPath(file.filename);
-              const previousLookedExecutable = isExecutableTestPath(file.previous_filename);
+              const currentPath = file.status === 'removed' ? undefined : file.filename;
+              const previousPath = file.status === 'removed'
+                ? file.filename
+                : file.previous_filename;
+              const currentLooksExecutable = isExecutableTestPath(currentPath);
+              const previousLookedExecutable = isExecutableTestPath(previousPath);
               if (
                 (currentLooksExecutable && isSpecialEntry(file.mode, file.type)) ||
                 (previousLookedExecutable && isSpecialEntry(file.previous_mode, file.previous_type))

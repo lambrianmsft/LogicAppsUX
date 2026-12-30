@@ -478,6 +478,50 @@ test('renaming a test into production code is evidence of test removal, not adde
   assert.ok(!evidence.includes('"test_change":"added_or_updated"'));
   assert.ok(evidence.includes('"test_files_added_or_updated":0'));
   assert.ok(evidence.includes('"test_files_removed":1'));
+  assert.ok(evidence.includes('"test_special_entries_changed":0'));
+});
+
+test('removed root and nested executable test sources are counted as removed', async () => {
+  const files = [
+    { ...file('deleted-root.test.ts', null), status: 'removed' },
+    { ...file('libs/example/test/deleted-nested.unit.ts', null), status: 'removed' },
+  ];
+  const { run, state } = fixture({
+    comparePage: { files },
+    livePr: { ...pr, changed_files: files.length },
+  });
+  await run();
+  const evidence = state.writes.get('/tmp/pr-evidence.txt');
+  assert.ok(evidence.includes('"path":"deleted-root.test.ts"'));
+  assert.ok(evidence.includes('"path":"libs/example/test/deleted-nested.unit.ts"'));
+  assert.ok(evidence.includes('"test_files_removed":2'));
+  assert.ok(evidence.includes('"test_files_added_or_updated":0'));
+});
+
+test('removed test-looking symlinks and gitlinks are counted as special entries', async () => {
+  const files = [
+    {
+      ...file('src/test/deleted-symlink.test.ts', null),
+      status: 'removed',
+      previous_mode: '120000',
+      previous_type: 'blob',
+    },
+    {
+      ...file('src/test/deleted-submodule.test.ts', null),
+      status: 'removed',
+      previous_mode: '160000',
+      previous_type: 'commit',
+    },
+  ];
+  const { run, state } = fixture({
+    comparePage: { files },
+    livePr: { ...pr, changed_files: files.length },
+  });
+  await run();
+  const evidence = state.writes.get('/tmp/pr-evidence.txt');
+  assert.ok(evidence.includes('"test_special_entries_changed":2'));
+  assert.ok(evidence.includes('"test_files_removed":0'));
+  assert.ok(evidence.includes('"test_files_added_or_updated":0'));
 });
 
 test('pure test-to-test renames are non-affirmative', async () => {
