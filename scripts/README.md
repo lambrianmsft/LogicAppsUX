@@ -50,13 +50,15 @@ write or admin access. It does not bypass the PR-author approval policy.
 Automatic validation also supports PRs targeting other repository branches.
 Neither path checks out the PR head or executes fork code.
 
-Changed-file evidence uses an immutable base/head comparison, not a fresh
-mutable PR file listing. The workflow sorts files deterministically, lists test
-files and the changed-file manifest before bounded test and non-test patch
-samples, and applies per-path, per-patch, total-line and total-byte limits.
-GitHub exposes at most 300 files on the comparison's first page; the evidence
-marks larger manifests incomplete so the model does not treat sampled absence as
-proof that tests are missing.
+Changed-file evidence uses the pinned comparison's merge base and head commit.
+The workflow diffs their complete immutable recursive Git trees, fails closed if
+either tree is truncated or its count disagrees with the live PR, and uses the
+comparison's first-page file data only for bounded patch samples. It sorts files
+deterministically, lists qualifying executable test changes and the complete
+manifest before patches, distinguishes removals, support artifacts and
+content-identical renames, and applies per-path, per-patch, total-line and
+total-byte limits. If the complete manifest cannot fit those limits, validation
+fails instead of treating sampled absence as evidence.
 
 The publisher rechecks the artifact's snapshot, live metadata, permissions and
 approval before writing comments or labels. Stale results fail. GitHub does not

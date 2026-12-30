@@ -33,18 +33,18 @@ CHECK LABELS:
 - If the declared level differs from your advised estimate, that is a WARNING (⚠️) only — mention what you'd suggest but do NOT set `passes` to false for this reason
 
 CHECK TESTS:
-- Treat the bounded evidence's "Test files changed" list and changed-file manifest as authoritative evidence that those files changed. An entry with `test_change: "added_or_updated"` confirms automated tests were added or updated even when its patch is truncated or unavailable.
+- Treat the bounded evidence's complete changed-file manifest as authoritative. The workflow fails before validation if immutable base/head trees cannot prove the full inventory.
+- Only `test_change: "added_or_updated"` confirms automated tests. It means an executable `*.test.*`, `*.spec.*`, `*.unit.*`, or `*.e2e.*` JavaScript/TypeScript source was added or its blob content materially changed.
+- `test_change: "removed"`, `"renamed_only"`, `"metadata_only"`, or `"support_only"` is non-affirmative. Fixtures, snapshots, configuration, docs, support helpers, and content-identical test renames do not satisfy the automated-test requirement.
 - Patch bodies are representative samples for detail and risk assessment, not a complete file inventory. Never infer that tests are absent merely because no test patch body is present.
-- The evidence summary remains authoritative when display budgets omit names: `test_files_added_or_updated` confirms test changes, while `test_file_names_omitted` and `manifest_entries_omitted` disclose presentation truncation.
-- If the evidence summary says `manifest_complete: false` and `test_files_added_or_updated` is zero, automated-test presence is unknown. Do not fail solely on that sampled absence; rely on the Test Plan explanation and issue a warning when evidence remains insufficient.
-- An entry with `test_change: "removed"` does not satisfy the requirement; this includes a test renamed into a non-test path.
+- The evidence summary remains authoritative when the prioritized test-name display omits entries: `test_files_added_or_updated` confirms qualifying test changes, and `manifest_complete: true` confirms the full inventory was evaluated.
 - PASSES if ANY of these are true:
   1. Unit tests added/updated (confirmed in the changed-file evidence)
   2. E2E tests added/updated (confirmed in the changed-file evidence)
   3. Both present
   4. Only "Manual testing" checked AND clear explanation why automated tests don't apply
   5. PR contains no code changes (docs, chore, config) — no tests required
-- FAILS only if: code changes exist AND no unit tests AND no E2E tests in diff AND no adequate explanation
+- FAILS only if: code changes exist AND the complete manifest contains no qualifying unit/E2E additions or material updates AND no adequate explanation
 - Do NOT fail because E2E is missing when unit tests exist, or vice versa
 
 CHECK SCREENSHOTS:

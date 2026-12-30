@@ -265,17 +265,44 @@ jobs:
               return core.setFailed('Pull request metadata snapshot changed after authorization.');
             }
 
-            // The comparison is pinned by commit, never by a mutable PR/ref.
+            // The comparison and both trees are pinned by commit, never by a mutable PR/ref.
             const comparison = { owner, repo, basehead: `${base}...${head}` };
-            // Compare exposes file metadata and patches only on the first page (at most 300 files).
-            // Build a deterministic, explicitly bounded evidence document so a large early patch
-            // cannot hide later test changes from the validator.
+            // Compare exposes patches only on the first page (at most 300 files), so use it only
+            // for bounded patch samples. Build the authoritative manifest from immutable Git trees.
             const { data: comparisonData } = await github.rest.repos.compareCommitsWithBasehead({
               ...comparison,
               per_page: 1,
             });
-            if (!Array.isArray(comparisonData?.files) || comparisonData.files.length === 0) {
-              return core.setFailed('No changed-file evidence returned for the pinned comparison.');
+            const mergeBase = comparisonData?.merge_base_commit?.sha;
+            if (!/^[a-f0-9]{40}$/.test(mergeBase) || !Array.isArray(comparisonData?.files)) {
+              return core.setFailed('Pinned comparison did not return merge-base and patch metadata.');
+            }
+            const loadTree = async (commitSha, label) => {
+              const { data: commit } = await github.rest.git.getCommit({ owner, repo, commit_sha: commitSha });
+              const treeSha = commit?.tree?.sha;
+              if (!/^[a-f0-9]{40}$/.test(treeSha)) {
+                throw new Error(`${label} commit did not return a tree SHA.`);
+              }
+              const { data: tree } = await github.rest.git.getTree({
+                owner, repo, tree_sha: treeSha, recursive: 'true'
+              });
+              if (tree?.truncated || !Array.isArray(tree?.tree)) {
+                throw new Error(`${label} recursive tree is truncated or unavailable.`);
+              }
+              return tree.tree
+                .filter((entry) => (entry.type === 'blob' || entry.type === 'commit') &&
+                  typeof entry.path === 'string' && /^[a-f0-9]{40}$/.test(entry.sha))
+                .map(({ path, mode, type, sha }) => ({ path, mode, type, sha }));
+            };
+            let baseTree;
+            let headTree;
+            try {
+              [baseTree, headTree] = await Promise.all([
+                loadTree(mergeBase, 'Merge-base'),
+                loadTree(head, 'Head'),
+              ]);
+            } catch (error) {
+              return core.setFailed(`Unable to build a complete pinned changed-file manifest: ${error?.message || error}`);
             }
             const MAX_EVIDENCE_BYTES = 95000;
             const MAX_EVIDENCE_LINES = 1900;
@@ -284,10 +311,10 @@ jobs:
             const MAX_FILE_PATCH_BYTES = 8000;
             const MAX_FILE_PATCH_LINES = 160;
             const sectionLimits = {
-              testFiles: { bytes: 26000, lines: 350 },
-              manifest: { bytes: 25000, lines: 350 },
-              testPatches: { bytes: 30000, lines: 900 },
-              otherPatches: { bytes: 12000, lines: 200 },
+              testFiles: { bytes: 32000, lines: 350 },
+              manifest: { bytes: 43000, lines: 1000 },
+              testPatches: { bytes: 13000, lines: 350 },
+              otherPatches: { bytes: 5000, lines: 100 },
               summary: { bytes: 2000, lines: 100 },
             };
             const evidenceLines = [];
@@ -339,24 +366,50 @@ jobs:
               usage.lines += 1;
               return true;
             };
-            const isTestPath = (value) => {
-              const path = String(value || '').replace(/\\/g, '/').toLowerCase();
+            const normalizedPath = (value) => String(value || '').replace(/\\/g, '/').toLowerCase();
+            const isTestAreaPath = (value) => {
+              const path = normalizedPath(value);
+              return !/^\.squad\/agents\/test(\/|$)/.test(path) &&
+                /(^|\/)(__tests?__|__snapshots__|tests?|e2e|fixtures?)(\/|$)/.test(path);
+            };
+            const isExecutableTestPath = (value) => {
+              const path = normalizedPath(value);
               if (/^\.squad\/agents\/test(\/|$)/.test(path)) {
                 return false;
               }
-              return (
-                /(^|\/)(__tests?__|tests?|e2e)(\/|$)/.test(path) ||
-                /(^|\/)[^/]+\.(test|spec|unit|e2e)\.[^/]+$/.test(path)
-              );
+              return /(^|\/)[^/]+\.(test|spec|unit|e2e)\.(js|jsx|ts|tsx|mjs|cjs)$/.test(path);
+            };
+            const isTestSupportPath = (value) => {
+              const path = normalizedPath(value);
+              return isTestAreaPath(path) ||
+                /(^|\/)(jest|vitest|playwright|mocha|ava)\.config\.(js|ts|mjs|cjs)$/.test(path) ||
+                /\.(test|spec|unit|e2e)\.[^/]+\.snap$/.test(path);
             };
             const testChangeKind = (file) => {
-              const currentIsTest = isTestPath(file.filename);
-              const previousWasTest = isTestPath(file.previous_filename);
-              if ((file.status === 'removed' && (currentIsTest || previousWasTest)) ||
-                  (file.status === 'renamed' && previousWasTest && !currentIsTest)) {
+              const currentIsTest = isExecutableTestPath(file.filename);
+              const previousWasTest = isExecutableTestPath(file.previous_filename);
+              if (file.status === 'removed' && (currentIsTest || previousWasTest)) {
                 return 'removed';
               }
-              return currentIsTest ? 'added_or_updated' : previousWasTest ? 'removed' : null;
+              if (file.status === 'renamed') {
+                if (previousWasTest && !currentIsTest) {
+                  return 'removed';
+                }
+                if (currentIsTest && previousWasTest) {
+                  return file.content_changed ? 'added_or_updated' : 'renamed_only';
+                }
+                if (currentIsTest) {
+                  return file.content_changed ? 'added_or_updated' : 'renamed_only';
+                }
+              }
+              if (currentIsTest) {
+                return file.content_changed && (file.status === 'added' || file.status === 'modified')
+                  ? 'added_or_updated'
+                  : 'metadata_only';
+              }
+              return isTestSupportPath(file.filename) || isTestSupportPath(file.previous_filename)
+                ? 'support_only'
+                : null;
             };
             const isTestFile = (file) => testChangeKind(file) !== null;
             const comparePaths = (left, right) => {
@@ -372,26 +425,102 @@ jobs:
               const rightPrevious = String(right.previous_filename || '');
               return leftPrevious < rightPrevious ? -1 : leftPrevious > rightPrevious ? 1 : 0;
             };
-            const files = [...comparisonData.files].sort(comparePaths);
-            const testFiles = files.filter(isTestFile);
-            const otherFiles = files.filter((file) => !isTestFile(file));
-            const changedFiles = Number.isSafeInteger(pr.changed_files) ? pr.changed_files : files.length;
-            const manifestComplete = changedFiles === files.length;
-            if (!manifestComplete) {
-              core.warning(`Pinned comparison returned ${files.length} of ${changedFiles} changed files; manifest is incomplete.`);
+            const entryFingerprint = (entry) => `${entry.sha}\0${entry.mode || ''}\0${entry.type || ''}`;
+            const baseByPath = new Map(baseTree.map((entry) => [entry.path, entry]));
+            const headByPath = new Map(headTree.map((entry) => [entry.path, entry]));
+            const files = [];
+            const removed = [];
+            const added = [];
+            for (const [path, baseEntry] of baseByPath) {
+              const headEntry = headByPath.get(path);
+              if (!headEntry) {
+                removed.push(baseEntry);
+              } else if (entryFingerprint(baseEntry) !== entryFingerprint(headEntry)) {
+                files.push({
+                  filename: path,
+                  status: 'modified',
+                  content_changed: baseEntry.sha !== headEntry.sha,
+                });
+              }
             }
-            const fileRecord = (file) => ({
-              path: boundedPath(file.filename),
-              ...(file.previous_filename ? { previous_path: boundedPath(file.previous_filename) } : {}),
-              status: typeof file.status === 'string' ? file.status : 'unknown',
-              additions: Number.isSafeInteger(file.additions) ? file.additions : null,
-              deletions: Number.isSafeInteger(file.deletions) ? file.deletions : null,
-              test_change: testChangeKind(file),
-            });
+            for (const [path, headEntry] of headByPath) {
+              if (!baseByPath.has(path)) {
+                added.push(headEntry);
+              }
+            }
+            const removedByPath = new Map(removed.map((entry) => [entry.path, entry]));
+            const addedByPath = new Map(added.map((entry) => [entry.path, entry]));
+            for (const patchFile of comparisonData.files) {
+              if (patchFile.status !== 'renamed' || typeof patchFile.previous_filename !== 'string') {
+                continue;
+              }
+              const previous = removedByPath.get(patchFile.previous_filename);
+              const current = addedByPath.get(patchFile.filename);
+              if (previous && current) {
+                files.push({
+                  filename: current.path,
+                  previous_filename: previous.path,
+                  status: 'renamed',
+                  content_changed: previous.sha !== current.sha,
+                });
+                removedByPath.delete(previous.path);
+                addedByPath.delete(current.path);
+              }
+            }
+            const removedByFingerprint = new Map();
+            for (const entry of [...removedByPath.values()].sort(
+              (left, right) => left.path < right.path ? -1 : left.path > right.path ? 1 : 0
+            )) {
+              const fingerprint = entryFingerprint(entry);
+              const matches = removedByFingerprint.get(fingerprint) || [];
+              matches.push(entry);
+              removedByFingerprint.set(fingerprint, matches);
+            }
+            for (const entry of [...addedByPath.values()].sort(
+              (left, right) => left.path < right.path ? -1 : left.path > right.path ? 1 : 0
+            )) {
+              const fingerprint = entryFingerprint(entry);
+              const matches = removedByFingerprint.get(fingerprint);
+              const previous = matches?.shift();
+              if (previous) {
+                files.push({
+                  filename: entry.path,
+                  previous_filename: previous.path,
+                  status: 'renamed',
+                  content_changed: false,
+                });
+              } else {
+                files.push({ filename: entry.path, status: 'added', content_changed: true });
+              }
+            }
+            for (const matches of removedByFingerprint.values()) {
+              for (const entry of matches) {
+                files.push({ filename: entry.path, status: 'removed', content_changed: true });
+              }
+            }
+            files.sort(comparePaths);
+            if (!Number.isSafeInteger(pr.changed_files) || pr.changed_files !== files.length) {
+              return core.setFailed(
+                `Complete pinned manifest count (${files.length}) does not match live PR changed_files (${pr.changed_files}).`
+              );
+            }
+            const patchFiles = [...comparisonData.files].sort(comparePaths);
+            const testFiles = files.filter(isTestFile);
+            const fileRecord = (file) => {
+              const testChange = testChangeKind(file);
+              return {
+                path: boundedPath(file.filename),
+                ...(file.previous_filename ? { previous_path: boundedPath(file.previous_filename) } : {}),
+                status: typeof file.status === 'string' ? file.status : 'unknown',
+                ...(file.content_changed === false ? { content_changed: false } : {}),
+                ...(testChange ? { test_change: testChange } : {}),
+              };
+            };
             const testFileRecord = (file) => ({
               path: boundedPath(file.filename),
               ...(file.previous_filename ? { previous_path: boundedPath(file.previous_filename) } : {}),
               status: typeof file.status === 'string' ? file.status : 'unknown',
+              content_changed: file.content_changed === true,
               test_change: testChangeKind(file),
             });
 
@@ -403,7 +532,7 @@ jobs:
               }
             }
             if (testFiles.length === 0) {
-              appendLine('testFiles', manifestComplete ? '[none]' : '[none in the partial manifest]');
+              appendLine('testFiles', '[none]');
             }
 
             appendLine('manifest', '## Changed-file manifest');
@@ -412,6 +541,9 @@ jobs:
               if (!appendLine('manifest', JSON.stringify(fileRecord(file)), 1200)) {
                 omittedManifestEntries += 1;
               }
+            }
+            if (omittedManifestEntries > 0) {
+              return core.setFailed('Complete changed-file manifest exceeds the bounded prompt evidence budget.');
             }
 
             const appendPatches = (section, patchFiles) => {
@@ -457,17 +589,35 @@ jobs:
             };
 
             appendLine('testPatches', '## Test-file patches');
-            const testPatchStats = appendPatches('testPatches', testFiles);
+            const affirmativeTestPaths = new Set(
+              testFiles.filter((file) => testChangeKind(file) === 'added_or_updated').map((file) => file.filename)
+            );
+            const interleaveEdges = (items) => {
+              const ordered = [];
+              for (let left = 0, right = items.length - 1; left <= right; left++, right--) {
+                ordered.push(items[left]);
+                if (right !== left) {
+                  ordered.push(items[right]);
+                }
+              }
+              return ordered;
+            };
+            const testPatchFiles = interleaveEdges(patchFiles.filter((file) => affirmativeTestPaths.has(file.filename)));
+            const otherPatchFiles = patchFiles.filter((file) => !affirmativeTestPaths.has(file.filename));
+            const testPatchStats = appendPatches('testPatches', testPatchFiles);
             appendLine('otherPatches', '## Other patches');
-            const otherPatchStats = appendPatches('otherPatches', otherFiles);
+            const otherPatchStats = appendPatches('otherPatches', otherPatchFiles);
             appendLine('summary', '## Evidence summary');
             appendLine('summary', JSON.stringify({
-              changed_files_reported: changedFiles,
+              changed_files_reported: pr.changed_files,
               files_in_manifest_source: files.length,
-              manifest_complete: manifestComplete,
+              manifest_complete: true,
+              manifest_source: 'immutable_git_trees',
               test_files_detected: testFiles.length,
               test_files_added_or_updated: testFiles.filter((file) => testChangeKind(file) === 'added_or_updated').length,
               test_files_removed: testFiles.filter((file) => testChangeKind(file) === 'removed').length,
+              test_files_renamed_only: testFiles.filter((file) => testChangeKind(file) === 'renamed_only').length,
+              test_support_files_changed: testFiles.filter((file) => testChangeKind(file) === 'support_only').length,
               test_file_names_omitted: omittedTestNames,
               manifest_entries_omitted: omittedManifestEntries,
               test_patch_files_included: testPatchStats.included,
